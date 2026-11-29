@@ -1,0 +1,75 @@
+@tailwind base;
+@tailwind components;
+@tailwind utilities;
+
+:root {
+  --radius: 0px;
+  --hud-canvas: #060911;
+  --hud-surface: #080d18;
+  --hud-surface-elevated: #0a101d;
+  --hud-accent: #00e5ff;
+  --hud-accent-rgb: 0, 229, 255;
+  --hud-bright: #51efff;
+  --hud-hairline: #045362;
+  --hud-hairline-dim: #052c37;
+  --hud-ink: #d8e2ee;
+  --hud-ink-muted: #6e7e94;
+  --hud-ink-on-accent: #060911;
+}
+
+@layer base {
+  *,
+  *::before,
+  *::after {
+    border-radius: 0px !important;
+    box-shadow: none !important;
+    backdrop-filter: none !important;
+    -webkit-backdrop-filter: none !important;
+  }
+
+  html,
+  body,
+  #root {
+    height: 100%;
+    width: 100%;
+    margin: 0;
+    padding: 0;
+    overflow: hidden;
+    background-color: var(--hud-canvas);
+    color: var(--hud-ink);
+    font-family: "JetBrains Mono", "Fira Code", Consolas, "Liberation Mono", Menlo, monospace;
+    font-variant-numeric: tabular-nums;
+  }
+}
+
+/* Smooth 200ms reactive mode color interpolation across HUD surfaces */
+.hud-theme-transition {
+  transition-property: color, background-color, border-color, stroke, fill;
+  transition-duration: 200ms;
+  transition-timing-function: cubic-bezier(0.22, 1, 0.36, 1);
+}
+
+/* Flat technical CAD grid background (subtle 1px schematic pitch, zero gradients) */
+.cad-grid-bg {
+  background-color: #060911;
+  background-image:
+    linear-gradient(to right, rgba(var(--hud-accent-rgb), 0.045) 1px, transparent 1px),
+    linear-gradient(to bottom, rgba(var(--hud-accent-rgb), 0.045) 1px, transparent 1px);
+  background-size: 40px 40px;
+}
+
+/* Crisp square scrollbars */
+::-webkit-scrollbar {
+  width: 6px;
+  height: 6px;
+}
+::-webkit-scrollbar-track {
+  background: #060911;
+  border-left: 1px solid var(--hud-hairline-dim);
+}
+::-webkit-scrollbar-thumb {
+  background: var(--hud-hairline);
+}
+::-webkit-scrollbar-thumb:hover {
+  background: var(--hud-accent);
+}
