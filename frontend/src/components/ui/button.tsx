@@ -4,26 +4,26 @@ import { cva, type VariantProps } from "class-variance-authority";
 import { cn } from "@/lib/utils";
 
 const hudButtonStyles = cva(
-  "hud-theme-transition inline-flex items-center justify-center gap-1.5 whitespace-nowrap rounded-none border text-[11px] font-medium uppercase tracking-[0.08em] tabular-nums outline-none focus-visible:ring-1 focus-visible:ring-[var(--hud-accent)] disabled:pointer-events-none disabled:opacity-40",
+  "hud-theme-transition inline-flex touch-manipulation items-center justify-center gap-1.5 whitespace-nowrap rounded-none border text-[10px] font-semibold uppercase tracking-[0.1em] tabular-nums outline-none focus-visible:z-10 focus-visible:ring-1 focus-visible:ring-ring disabled:pointer-events-none disabled:opacity-40 [&_svg]:size-3.5 [&_svg]:shrink-0",
   {
     variants: {
       variant: {
         default:
-          "border-[var(--hud-accent)] bg-[var(--hud-accent)] text-[#060911] hover:opacity-90",
+          "border-primary bg-primary text-primary-foreground hover:opacity-90",
         outline:
-          "border-[var(--hud-hairline)] bg-[#080D18] text-[#D8E2EE] hover:border-[var(--hud-accent)] hover:text-[var(--hud-accent)]",
+          "border-struct bg-panel text-foreground hover:border-primary hover:bg-panel-elevated hover:text-primary",
         secondary:
-          "border-[var(--hud-hairline-dim)] bg-[#0A101D] text-[#D8E2EE] hover:border-[var(--hud-hairline)]",
+          "border-struct bg-panel-elevated text-[var(--hud-ink-secondary)] hover:border-border hover:text-foreground",
         ghost:
-          "border-transparent bg-transparent text-[#7D8DA3] hover:border-[var(--hud-hairline-dim)] hover:bg-[#0A101D] hover:text-[#D8E2EE]",
+          "border-transparent bg-transparent text-[var(--hud-ink-secondary)] hover:border-struct hover:bg-panel-elevated hover:text-foreground",
         danger:
-          "border-[#EF4444]/60 bg-[#080D18] text-[#EF4444] hover:bg-[#EF4444] hover:text-[#060911]",
+          "border-status-crit/50 bg-panel text-status-crit hover:bg-status-crit hover:text-primary-foreground",
       },
       size: {
-        default: "h-8 px-3",
-        sm: "h-7 px-2.5 text-[10px]",
-        lg: "h-9 px-4",
-        icon: "h-8 w-8 p-0",
+        default: "h-9 px-3 lg:h-8",
+        sm: "h-8 px-2.5 lg:h-7",
+        lg: "h-10 px-4 lg:h-9",
+        icon: "size-9 p-0 lg:size-8",
       },
     },
     defaultVariants: {

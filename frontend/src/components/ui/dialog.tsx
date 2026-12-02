@@ -16,7 +16,7 @@ export const DialogOverlay = React.forwardRef<
   <DialogPrimitive.Overlay
     ref={ref}
     className={cn(
-      "fixed inset-0 z-50 bg-[#04070D]/85 transition-opacity duration-150",
+      "fixed inset-0 z-50 bg-[#04070D]/88 transition-opacity duration-150",
       className
     )}
     {...props}
@@ -33,7 +33,7 @@ export const DialogContent = React.forwardRef<
     <DialogPrimitive.Content
       ref={ref}
       className={cn(
-        "hud-theme-transition fixed left-1/2 top-1/2 z-50 w-[94vw] max-w-3xl -translate-x-1/2 -translate-y-1/2 rounded-none border border-[var(--hud-hairline)] bg-[#080D18] p-0 text-[#D8E2EE] focus:outline-none",
+        "hud-theme-transition fixed left-1/2 top-1/2 z-50 w-[94vw] max-w-3xl -translate-x-1/2 -translate-y-1/2 rounded-none border border-struct bg-panel p-0 text-foreground focus:outline-none",
         className
       )}
       {...props}
@@ -42,9 +42,9 @@ export const DialogContent = React.forwardRef<
       {children}
       <DialogPrimitive.Close
         aria-label="Close diagnostics"
-        className="hud-theme-transition absolute right-3 top-3 inline-flex h-7 w-7 items-center justify-center rounded-none border border-[var(--hud-hairline)] bg-[#060911] text-[#7D8DA3] hover:border-[var(--hud-accent)] hover:text-[var(--hud-accent)] focus:outline-none"
+        className="hud-theme-transition absolute right-3 top-3 inline-flex size-7 items-center justify-center rounded-none border border-struct bg-panel-recessed text-[var(--hud-ink-secondary)] hover:border-primary hover:text-primary focus:outline-none"
       >
-        <X className="h-3.5 w-3.5" />
+        <X className="size-3.5" />
       </DialogPrimitive.Close>
     </DialogPrimitive.Content>
   </DialogPortal>
@@ -57,7 +57,7 @@ export const DialogHeader: React.FC<React.HTMLAttributes<HTMLDivElement>> = ({
 }) => (
   <div
     className={cn(
-      "hud-theme-transition flex flex-col gap-1 border-b border-[var(--hud-hairline-dim)] bg-[#060911] px-5 py-3.5 pr-12",
+      "hud-theme-transition flex flex-col gap-1 border-b border-struct bg-panel-recessed px-5 py-3.5 pr-12",
       className
     )}
     {...props}
@@ -71,7 +71,7 @@ export const DialogTitle = React.forwardRef<
   <DialogPrimitive.Title
     ref={ref}
     className={cn(
-      "text-[12px] font-semibold uppercase tracking-[0.14em] text-[var(--hud-accent)] tabular-nums",
+      "text-[11px] font-semibold uppercase tracking-[0.16em] text-primary tabular-nums",
       className
     )}
     {...props}
@@ -85,7 +85,10 @@ export const DialogDescription = React.forwardRef<
 >(({ className, ...props }, ref) => (
   <DialogPrimitive.Description
     ref={ref}
-    className={cn("text-[11px] text-[#6E7E94] tabular-nums", className)}
+    className={cn(
+      "text-[10px] uppercase tracking-[0.1em] text-[var(--hud-ink-muted)] tabular-nums",
+      className
+    )}
     {...props}
   />
 ));

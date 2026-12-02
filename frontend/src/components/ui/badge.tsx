@@ -3,18 +3,17 @@ import { cva, type VariantProps } from "class-variance-authority";
 import { cn } from "@/lib/utils";
 
 const badgeStyles = cva(
-  "hud-theme-transition inline-flex items-center rounded-none border px-2 py-0.5 text-[10px] font-semibold uppercase tracking-[0.12em] tabular-nums",
+  "hud-theme-transition inline-flex items-center gap-1 rounded-none border px-2 py-0.5 text-[9px] font-semibold uppercase tracking-[0.12em] tabular-nums",
   {
     variants: {
       variant: {
-        active:
-          "border-[var(--hud-accent)] bg-[var(--hud-accent)] text-[#060911]",
-        outline:
-          "border-[var(--hud-hairline)] bg-[#060911] text-[var(--hud-accent)]",
+        active: "border-primary bg-primary text-primary-foreground",
+        outline: "border-border bg-panel-recessed text-primary",
         muted:
-          "border-[var(--hud-hairline-dim)] bg-[#0A101D] text-[#7D8DA3]",
-        alert:
-          "border-[#EF4444] bg-[#080D18] text-[#EF4444]",
+          "border-struct bg-panel-recessed text-[var(--hud-ink-secondary)]",
+        ok: "border-status-ok/40 bg-panel-recessed text-status-ok",
+        warn: "border-status-warn/40 bg-panel-recessed text-status-warn",
+        alert: "border-status-crit/50 bg-panel-recessed text-status-crit",
       },
     },
     defaultVariants: {

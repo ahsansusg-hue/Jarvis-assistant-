@@ -1,4 +1,4 @@
-import React, { useMemo, useRef } from "react";
+import React, { useEffect, useMemo, useRef } from "react";
 import { useFrame } from "@react-three/fiber";
 import * as THREE from "three";
 
@@ -9,8 +9,12 @@ interface GeodesicSphereAssemblyProps {
   exploded: boolean;
 }
 
-const NODE_COUNT = 84;
+export const GEODESIC_NODE_COUNT = 1280;
+export const GEODESIC_EDGE_COUNT = 3182;
+
 const SPHERE_RADIUS = 1.24;
+const ACTIVE_NODE_COUNT = 48;
+const TELEMETRY_VECTOR_COUNT = 16;
 
 function buildFibonacciPoints(count: number, radius: number): THREE.Vector3[] {
   const pts: THREE.Vector3[] = [];
@@ -74,187 +78,396 @@ export const GeodesicSphereAssembly: React.FC<GeodesicSphereAssemblyProps> = ({
   exploded,
 }) => {
   const rootRef = useRef<THREE.Group>(null);
-  const innerCageRef = useRef<THREE.LineSegments>(null);
-  const instancedRef = useRef<THREE.InstancedMesh>(null);
+  const innerCageRef = useRef<THREE.Group>(null);
+  const gimbalARef = useRef<THREE.Group>(null);
+  const gimbalBRef = useRef<THREE.Group>(null);
   const upperBandRef = useRef<THREE.LineSegments>(null);
   const lowerBandRef = useRef<THREE.LineSegments>(null);
 
+  const baseNodesRef = useRef<THREE.InstancedMesh>(null);
+  const activeNodesRef = useRef<THREE.InstancedMesh>(null);
+
   const chordMatRef = useRef<THREE.LineBasicMaterial>(null);
   const meridianMatRef = useRef<THREE.LineBasicMaterial>(null);
-  const nodeMatRef = useRef<THREE.MeshBasicMaterial>(null);
+  const baseNodeMatRef = useRef<THREE.MeshBasicMaterial>(null);
+  const activeNodeMatRef = useRef<THREE.MeshBasicMaterial>(null);
+  const coreRingMatRef = useRef<THREE.MeshStandardMaterial>(null);
+  const coreKernelMatRef = useRef<THREE.MeshStandardMaterial>(null);
+  const vectorMatRef = useRef<THREE.LineBasicMaterial>(null);
 
   const targetColor = useMemo(() => new THREE.Color(accentColor), [accentColor]);
   const liveColor = useMemo(() => new THREE.Color(accentColor), []);
-  const dimColor = useMemo(() => new THREE.Color("#060911"), []);
+  const dimColor = useMemo(() => new THREE.Color("#0A101D"), []);
   const scratchColor = useMemo(() => new THREE.Color(), []);
   const dummy = useMemo(() => new THREE.Object3D(), []);
   const explodeProgress = useRef(0);
   const pulseSmooth = useRef(0);
 
-  const { points, chordGeometry, equatorGeo, upperLatGeo, lowerLatGeo, meridianGeo, innerGeo } =
-    useMemo(() => {
-      const pts = buildFibonacciPoints(NODE_COUNT, SPHERE_RADIUS);
+  const {
+    points,
+    activeIndices,
+    chordGeometry,
+    equatorGeo,
+    upperLatGeo,
+    lowerLatGeo,
+    meridianGeo,
+    innerEdgeGeo,
+    innerCoreGeo,
+    vectorGeo,
+    axisStrutGeo,
+  } = useMemo(() => {
+    const pts = buildFibonacciPoints(GEODESIC_NODE_COUNT, SPHERE_RADIUS);
 
-      // Build crisp 1px geodesic chords between neighboring nodes
-      const maxChordDistSq = (SPHERE_RADIUS * 0.58) ** 2;
-      const chordVerts: number[] = [];
-      for (let i = 0; i < pts.length; i++) {
-        for (let j = i + 1; j < pts.length; j++) {
-          if (pts[i].distanceToSquared(pts[j]) <= maxChordDistSq) {
-            chordVerts.push(pts[i].x, pts[i].y, pts[i].z);
-            chordVerts.push(pts[j].x, pts[j].y, pts[j].z);
-          }
+    // Collect isotropic candidate edges and slice exact GEODESIC_EDGE_COUNT (3182)
+    const maxCandidateDistSq = (SPHERE_RADIUS * 0.24) ** 2;
+    const candidates: Array<{ distSq: number; i: number; j: number }> = [];
+    for (let i = 0; i < pts.length; i++) {
+      const pi = pts[i];
+      for (let j = i + 1; j < pts.length; j++) {
+        const d2 = pi.distanceToSquared(pts[j]);
+        if (d2 <= maxCandidateDistSq) {
+          candidates.push({ distSq: d2, i, j });
         }
       }
-      const cGeo = new THREE.BufferGeometry();
-      cGeo.setAttribute(
+    }
+    candidates.sort((a, b) => a.distSq - b.distSq);
+    const selected = candidates.slice(0, GEODESIC_EDGE_COUNT);
+
+    const chordVerts = new Float32Array(selected.length * 6);
+    for (let k = 0; k < selected.length; k++) {
+      const a = pts[selected[k].i];
+      const b = pts[selected[k].j];
+      const base = k * 6;
+      chordVerts[base] = a.x;
+      chordVerts[base + 1] = a.y;
+      chordVerts[base + 2] = a.z;
+      chordVerts[base + 3] = b.x;
+      chordVerts[base + 4] = b.y;
+      chordVerts[base + 5] = b.z;
+    }
+    const cGeo = new THREE.BufferGeometry();
+    cGeo.setAttribute("position", new THREE.BufferAttribute(chordVerts, 3));
+
+    const makeRing = (r: number, y: number, plane: "xz" | "xy" | "yz") => {
+      const g = new THREE.BufferGeometry();
+      g.setAttribute(
         "position",
-        new THREE.Float32BufferAttribute(chordVerts, 3)
+        new THREE.BufferAttribute(buildCirclePositions(r, y, 96, plane), 3)
       );
+      return g;
+    };
 
-      const makeRing = (r: number, y: number, plane: "xz" | "xy" | "yz") => {
-        const g = new THREE.BufferGeometry();
-        g.setAttribute(
-          "position",
-          new THREE.BufferAttribute(buildCirclePositions(r, y, 64, plane), 3)
-        );
-        return g;
-      };
+    const latY = 0.56 * SPHERE_RADIUS;
+    const latR = Math.sqrt(Math.max(0, SPHERE_RADIUS ** 2 - latY ** 2));
 
-      const latY = 0.56 * SPHERE_RADIUS;
-      const latR = Math.sqrt(Math.max(0, SPHERE_RADIUS ** 2 - latY ** 2));
+    const eq = makeRing(SPHERE_RADIUS * 1.08, 0, "xz");
+    const up = makeRing(latR * 1.03, latY, "xz");
+    const lo = makeRing(latR * 1.03, -latY, "xz");
 
-      const eq = makeRing(SPHERE_RADIUS * 1.03, 0, "xz");
-      const up = makeRing(latR * 1.02, latY, "xz");
-      const lo = makeRing(latR * 1.02, -latY, "xz");
+    const m1 = buildCirclePositions(SPHERE_RADIUS * 1.13, 0, 96, "xy");
+    const m2 = buildCirclePositions(SPHERE_RADIUS * 1.13, 0, 96, "yz");
+    const mergedMeridians = new Float32Array(m1.length + m2.length);
+    mergedMeridians.set(m1, 0);
+    mergedMeridians.set(m2, m1.length);
+    const mGeo = new THREE.BufferGeometry();
+    mGeo.setAttribute("position", new THREE.BufferAttribute(mergedMeridians, 3));
 
-      // Orthogonal datum meridians
-      const m1 = buildCirclePositions(SPHERE_RADIUS * 1.01, 0, 64, "xy");
-      const m2 = buildCirclePositions(SPHERE_RADIUS * 1.01, 0, 64, "yz");
-      const mergedMeridians = new Float32Array(m1.length + m2.length);
-      mergedMeridians.set(m1, 0);
-      mergedMeridians.set(m2, m1.length);
-      const mGeo = new THREE.BufferGeometry();
-      mGeo.setAttribute(
-        "position",
-        new THREE.BufferAttribute(mergedMeridians, 3)
-      );
+    // Inner precision polyhedral wireframe cage
+    const outerIco = new THREE.IcosahedronGeometry(SPHERE_RADIUS * 0.62, 1);
+    const outerIcoEdges = new THREE.EdgesGeometry(outerIco);
+    outerIco.dispose();
 
-      const ico = new THREE.IcosahedronGeometry(SPHERE_RADIUS * 0.58, 1);
-      const edges = new THREE.EdgesGeometry(ico);
-      ico.dispose();
+    const innerOct = new THREE.IcosahedronGeometry(SPHERE_RADIUS * 0.34, 0);
+    const innerOctEdges = new THREE.EdgesGeometry(innerOct);
+    innerOct.dispose();
 
-      return {
-        points: pts,
-        chordGeometry: cGeo,
-        equatorGeo: eq,
-        upperLatGeo: up,
-        lowerLatGeo: lo,
-        meridianGeo: mGeo,
-        innerGeo: edges,
-      };
-    }, []);
+    // Evenly strided active telemetry nodes
+    const stride = Math.floor(GEODESIC_NODE_COUNT / ACTIVE_NODE_COUNT);
+    const activeIdx = Array.from(
+      { length: ACTIVE_NODE_COUNT },
+      (_, idx) => (idx * stride + 7) % GEODESIC_NODE_COUNT
+    );
+
+    // Radial telemetry vectors from inner core hub to active surface nodes
+    const vecPositions = new Float32Array(TELEMETRY_VECTOR_COUNT * 6);
+    for (let k = 0; k < TELEMETRY_VECTOR_COUNT; k++) {
+      const target = pts[activeIdx[(k * 3) % activeIdx.length]];
+      const base = k * 6;
+      vecPositions[base] = target.x * 0.28;
+      vecPositions[base + 1] = target.y * 0.28;
+      vecPositions[base + 2] = target.z * 0.28;
+      vecPositions[base + 3] = target.x;
+      vecPositions[base + 4] = target.y;
+      vecPositions[base + 5] = target.z;
+    }
+    const vGeo = new THREE.BufferGeometry();
+    vGeo.setAttribute("position", new THREE.BufferAttribute(vecPositions, 3));
+
+    const axisGeo = new THREE.BufferGeometry();
+    axisGeo.setAttribute(
+      "position",
+      new THREE.Float32BufferAttribute(
+        [0, -SPHERE_RADIUS * 1.32, 0, 0, SPHERE_RADIUS * 1.32, 0],
+        3
+      )
+    );
+
+    return {
+      points: pts,
+      activeIndices: activeIdx,
+      chordGeometry: cGeo,
+      equatorGeo: eq,
+      upperLatGeo: up,
+      lowerLatGeo: lo,
+      meridianGeo: mGeo,
+      innerEdgeGeo: outerIcoEdges,
+      innerCoreGeo: innerOctEdges,
+      vectorGeo: vGeo,
+      axisStrutGeo: axisGeo,
+    };
+  }, []);
+
+  // Populate static base 1280 node instances once on mount
+  useEffect(() => {
+    if (!baseNodesRef.current) return;
+    for (let i = 0; i < points.length; i++) {
+      const p = points[i];
+      dummy.position.set(p.x, p.y, p.z);
+      dummy.scale.setScalar(1);
+      dummy.updateMatrix();
+      baseNodesRef.current.setMatrixAt(i, dummy.matrix);
+    }
+    baseNodesRef.current.instanceMatrix.needsUpdate = true;
+  }, [points, dummy]);
+
+  useEffect(() => {
+    return () => {
+      chordGeometry.dispose();
+      equatorGeo.dispose();
+      upperLatGeo.dispose();
+      lowerLatGeo.dispose();
+      meridianGeo.dispose();
+      innerEdgeGeo.dispose();
+      innerCoreGeo.dispose();
+      vectorGeo.dispose();
+      axisStrutGeo.dispose();
+    };
+  }, [
+    chordGeometry,
+    equatorGeo,
+    upperLatGeo,
+    lowerLatGeo,
+    meridianGeo,
+    innerEdgeGeo,
+    innerCoreGeo,
+    vectorGeo,
+    axisStrutGeo,
+  ]);
 
   useFrame((state, delta) => {
     const dt = Math.min(0.05, delta);
-    const colorRate = 1 - Math.exp(-10 * dt);
-    liveColor.lerp(targetColor, colorRate);
+    const t = state.clock.elapsedTime;
+    liveColor.lerp(targetColor, 1 - Math.exp(-10 * dt));
 
-    // Damped speech/audio amplitude response
     const targetPulse = isSpeaking
-      ? Math.max(0.2, audioAmplitude)
-      : 0.03 * (0.5 + 0.5 * Math.sin(state.clock.elapsedTime * 1.8));
-    pulseSmooth.current += (targetPulse - pulseSmooth.current) * (1 - Math.exp(-12 * dt));
+      ? Math.max(0.24, audioAmplitude)
+      : 0.04 * (0.5 + 0.5 * Math.sin(t * 1.6));
+    pulseSmooth.current +=
+      (targetPulse - pulseSmooth.current) * (1 - Math.exp(-12 * dt));
 
-    // Mechanical axial band offset when exploded
     const explodeTarget = exploded ? 1 : 0;
     explodeProgress.current +=
       (explodeTarget - explodeProgress.current) * (1 - Math.exp(-7.5 * dt));
 
     if (rootRef.current) {
-      const spinSpeed = isSpeaking ? 0.34 : 0.14;
-      rootRef.current.rotation.y += dt * spinSpeed;
-      rootRef.current.rotation.x = 0.22 + 0.05 * Math.sin(state.clock.elapsedTime * 0.45);
-      const s = 1 + pulseSmooth.current * 0.055;
-      rootRef.current.scale.setScalar(s);
+      rootRef.current.rotation.y += dt * (isSpeaking ? 0.34 : 0.13);
+      rootRef.current.rotation.x = 0.22 + 0.045 * Math.sin(t * 0.42);
+      rootRef.current.scale.setScalar(1 + pulseSmooth.current * 0.045);
     }
 
     if (innerCageRef.current) {
-      innerCageRef.current.rotation.y -= dt * 0.26;
-      innerCageRef.current.rotation.z += dt * 0.12;
+      innerCageRef.current.rotation.y -= dt * 0.28;
+      innerCageRef.current.rotation.z += dt * 0.14;
+      innerCageRef.current.scale.setScalar(1 - explodeProgress.current * 0.12);
+    }
+
+    if (gimbalARef.current) {
+      gimbalARef.current.rotation.z += dt * 0.22;
+      gimbalARef.current.rotation.x = 0.42;
+      gimbalARef.current.scale.setScalar(1 + explodeProgress.current * 0.14);
+    }
+
+    if (gimbalBRef.current) {
+      gimbalBRef.current.rotation.x -= dt * 0.19;
+      gimbalBRef.current.rotation.z = -0.38;
+      gimbalBRef.current.scale.setScalar(1 + explodeProgress.current * 0.18);
     }
 
     if (upperBandRef.current && lowerBandRef.current) {
-      const offset = explodeProgress.current * 0.42;
+      const offset = explodeProgress.current * 0.36;
       upperBandRef.current.position.y = offset;
       lowerBandRef.current.position.y = -offset;
     }
 
+    // Keep structural chords muted (< 1.0 luminance) so they never bloom
     if (chordMatRef.current) {
-      scratchColor.copy(dimColor).lerp(liveColor, 0.32);
+      scratchColor.copy(dimColor).lerp(liveColor, 0.28);
       chordMatRef.current.color.copy(scratchColor);
     }
     if (meridianMatRef.current) {
-      scratchColor.copy(dimColor).lerp(liveColor, 0.52);
+      scratchColor.copy(dimColor).lerp(liveColor, 0.48);
       meridianMatRef.current.color.copy(scratchColor);
     }
-    if (nodeMatRef.current) {
-      nodeMatRef.current.color.copy(liveColor);
+    if (baseNodeMatRef.current) {
+      scratchColor.copy(dimColor).lerp(liveColor, 0.56);
+      baseNodeMatRef.current.color.copy(scratchColor);
     }
 
-    if (instancedRef.current) {
-      const shellExpand = 1 + explodeProgress.current * 0.16 + pulseSmooth.current * 0.04;
-      const nodeScale = 1 + pulseSmooth.current * 0.42;
-      for (let i = 0; i < points.length; i++) {
-        const p = points[i];
+    // Selective HDR emissive glow (> 1.08 bloom threshold)
+    const energyGain = 2.1 + pulseSmooth.current * 1.4;
+    if (activeNodeMatRef.current) {
+      activeNodeMatRef.current.color.copy(liveColor).multiplyScalar(energyGain);
+    }
+    if (vectorMatRef.current) {
+      vectorMatRef.current.color
+        .copy(liveColor)
+        .multiplyScalar(1.35 + pulseSmooth.current * 0.9);
+    }
+    if (coreRingMatRef.current) {
+      coreRingMatRef.current.color.copy(liveColor);
+      coreRingMatRef.current.emissive.copy(liveColor);
+      coreRingMatRef.current.emissiveIntensity = 2.2 + pulseSmooth.current * 1.3;
+    }
+    if (coreKernelMatRef.current) {
+      coreKernelMatRef.current.color.copy(liveColor);
+      coreKernelMatRef.current.emissive.copy(liveColor);
+      coreKernelMatRef.current.emissiveIntensity = 2.6 + pulseSmooth.current * 1.5;
+    }
+
+    // Animate 48 selective emissive telemetry nodes without React re-renders
+    if (activeNodesRef.current) {
+      const shellExpand = 1 + explodeProgress.current * 0.12;
+      for (let k = 0; k < activeIndices.length; k++) {
+        const p = points[activeIndices[k]];
+        const wave = 0.85 + 0.55 * Math.sin(t * 2.6 + k * 0.45);
         dummy.position.set(
           p.x * shellExpand,
           p.y * shellExpand,
           p.z * shellExpand
         );
-        dummy.scale.setScalar(nodeScale);
+        dummy.scale.setScalar(wave * (1 + pulseSmooth.current * 0.5));
         dummy.updateMatrix();
-        instancedRef.current.setMatrixAt(i, dummy.matrix);
+        activeNodesRef.current.setMatrixAt(k, dummy.matrix);
       }
-      instancedRef.current.instanceMatrix.needsUpdate = true;
+      activeNodesRef.current.instanceMatrix.needsUpdate = true;
     }
   });
 
   return (
     <group ref={rootRef}>
-      {/* Geodesic 1px structural chords */}
+      {/* 3182 precision 1px geodesic chords (non-blooming) */}
       <lineSegments geometry={chordGeometry}>
         <lineBasicMaterial ref={chordMatRef} color={accentColor} />
       </lineSegments>
 
-      {/* Equator & latitude datum rings */}
+      {/* Latitude / Equator / Meridian datum rings */}
       <lineSegments geometry={equatorGeo}>
         <lineBasicMaterial ref={meridianMatRef} color={accentColor} />
       </lineSegments>
       <lineSegments ref={upperBandRef} geometry={upperLatGeo}>
-        <lineBasicMaterial color={accentColor} transparent opacity={0.5} />
+        <lineBasicMaterial color={accentColor} transparent opacity={0.42} />
       </lineSegments>
       <lineSegments ref={lowerBandRef} geometry={lowerLatGeo}>
-        <lineBasicMaterial color={accentColor} transparent opacity={0.5} />
+        <lineBasicMaterial color={accentColor} transparent opacity={0.42} />
       </lineSegments>
-
-      {/* Orthogonal meridians */}
       <lineSegments geometry={meridianGeo}>
-        <lineBasicMaterial color={accentColor} transparent opacity={0.28} />
+        <lineBasicMaterial color={accentColor} transparent opacity={0.26} />
+      </lineSegments>
+      <lineSegments geometry={axisStrutGeo}>
+        <lineBasicMaterial color={accentColor} transparent opacity={0.22} />
       </lineSegments>
 
-      {/* Inner counter-rotating polyhedral datum cage */}
-      <lineSegments ref={innerCageRef} geometry={innerGeo}>
-        <lineBasicMaterial color={accentColor} transparent opacity={0.45} />
+      {/* Concentric mechanical CAD gimbal rings */}
+      <group ref={gimbalARef}>
+        <mesh rotation={[Math.PI / 2, 0, 0]}>
+          <torusGeometry args={[SPHERE_RADIUS * 1.15, 0.012, 8, 96]} />
+          <meshStandardMaterial
+            color="#263447"
+            metalness={0.8}
+            roughness={0.32}
+          />
+        </mesh>
+      </group>
+      <group ref={gimbalBRef}>
+        <mesh rotation={[0, Math.PI / 2, 0]}>
+          <torusGeometry args={[SPHERE_RADIUS * 1.21, 0.009, 8, 96]} />
+          <meshStandardMaterial
+            color="#1A2433"
+            metalness={0.8}
+            roughness={0.36}
+          />
+        </mesh>
+      </group>
+
+      {/* Inner counter-rotating polyhedral wireframe & selective emissive core rings */}
+      <group ref={innerCageRef}>
+        <lineSegments geometry={innerEdgeGeo}>
+          <lineBasicMaterial color={accentColor} transparent opacity={0.38} />
+        </lineSegments>
+        <lineSegments geometry={innerCoreGeo}>
+          <lineBasicMaterial color={accentColor} transparent opacity={0.55} />
+        </lineSegments>
+        <mesh rotation={[Math.PI / 2, 0, 0]}>
+          <torusGeometry args={[SPHERE_RADIUS * 0.36, 0.016, 10, 64]} />
+          <meshStandardMaterial
+            ref={coreRingMatRef}
+            color={accentColor}
+            emissive={accentColor}
+            emissiveIntensity={2.4}
+            toneMapped={false}
+          />
+        </mesh>
+        <mesh>
+          <octahedronGeometry args={[SPHERE_RADIUS * 0.14, 0]} />
+          <meshStandardMaterial
+            ref={coreKernelMatRef}
+            color={accentColor}
+            emissive={accentColor}
+            emissiveIntensity={2.8}
+            toneMapped={false}
+          />
+        </mesh>
+      </group>
+
+      {/* Selective emissive radial telemetry vectors */}
+      <lineSegments geometry={vectorGeo}>
+        <lineBasicMaterial
+          ref={vectorMatRef}
+          color={accentColor}
+          toneMapped={false}
+        />
       </lineSegments>
 
-      {/* Fibonacci node array */}
+      {/* 1280 geodesic lattice nodes (crisp structural points, non-blooming) */}
       <instancedMesh
-        ref={instancedRef}
-        args={[undefined, undefined, NODE_COUNT]}
+        ref={baseNodesRef}
+        args={[undefined, undefined, GEODESIC_NODE_COUNT]}
       >
-        <octahedronGeometry args={[0.028, 0]} />
-        <meshBasicMaterial ref={nodeMatRef} color={accentColor} />
+        <octahedronGeometry args={[0.011, 0]} />
+        <meshBasicMaterial ref={baseNodeMatRef} color={accentColor} />
+      </instancedMesh>
+
+      {/* 48 active telemetry nodes (selective HDR bloom) */}
+      <instancedMesh
+        ref={activeNodesRef}
+        args={[undefined, undefined, ACTIVE_NODE_COUNT]}
+      >
+        <octahedronGeometry args={[0.022, 0]} />
+        <meshBasicMaterial
+          ref={activeNodeMatRef}
+          color={accentColor}
+          toneMapped={false}
+        />
       </instancedMesh>
     </group>
   );

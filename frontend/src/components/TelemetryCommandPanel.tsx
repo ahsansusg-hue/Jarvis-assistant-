@@ -1,9 +1,33 @@
 import React, { useEffect, useRef, useState } from "react";
-import { CheckSquare, CornerDownLeft, Square, Terminal } from "lucide-react";
+import {
+  CheckSquare,
+  CornerDownLeft,
+  ListTodo,
+  Plus,
+  Square,
+  Terminal,
+} from "lucide-react";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
-import { Input } from "@/components/ui/input";
+import { Card, CardContent } from "@/components/ui/card";
+import {
+  Empty,
+  EmptyDescription,
+  EmptyHeader,
+  EmptyMedia,
+  EmptyTitle,
+} from "@/components/ui/empty";
+import {
+  InputGroup,
+  InputGroupAddon,
+  InputGroupButton,
+  InputGroupInput,
+  InputGroupText,
+} from "@/components/ui/input-group";
+import { Progress } from "@/components/ui/progress";
 import { ScrollArea } from "@/components/ui/scroll-area";
+import { Separator } from "@/components/ui/separator";
+import { cn } from "@/lib/utils";
 import type {
   ConnectionState,
   JarvisTask,
@@ -20,54 +44,61 @@ interface TelemetryCommandPanelProps {
   showCallouts: boolean;
   onSendCommand: (text: string) => void;
   onToggleTask: (taskId: number) => void;
+  onAddTask: (title: string) => void;
   onToggleCallouts: () => void;
 }
 
-interface MetricRowProps {
+interface MetricCellProps {
   label: string;
   value: string;
   subValue: string;
   percent: number | null;
 }
 
-const MetricCell: React.FC<MetricRowProps> = ({
+const MetricCell: React.FC<MetricCellProps> = ({
   label,
   value,
   subValue,
   percent,
 }) => {
-  const clamped = percent === null ? 0 : Math.max(0, Math.min(100, percent));
+  const numeric = percent === null ? 0 : Math.max(0, Math.min(100, percent));
+  const indicatorClass =
+    numeric >= 90
+      ? "bg-status-crit"
+      : numeric >= 75
+        ? "bg-status-warn"
+        : "bg-primary";
+
   return (
-    <div className="hud-theme-transition border border-[var(--hud-hairline-dim)] bg-[#060911] p-2">
-      <div className="flex items-center justify-between text-[9px] uppercase tracking-[0.12em] text-[#6E7E94]">
-        <span>{label}</span>
-        <span className="text-[#D8E2EE] tabular-nums">{value}</span>
-      </div>
-      <div className="mt-1.5 h-1 w-full bg-[#0D1524]">
-        <div
-          className="hud-theme-transition h-full bg-[var(--hud-accent)] transition-[width] duration-300"
-          style={{ width: `${clamped}%` }}
-        />
-      </div>
-      <div className="mt-1 truncate text-[9px] text-[#56667D] tabular-nums">
-        {subValue}
-      </div>
-    </div>
+    <Card>
+      <CardContent className="flex flex-col gap-1.5 p-2">
+        <div className="flex items-center justify-between text-[9px] uppercase tracking-[0.12em] text-[var(--hud-ink-secondary)]">
+          <span>{label}</span>
+          <span className="font-semibold text-foreground tabular-nums">
+            {value}
+          </span>
+        </div>
+        <Progress value={numeric} indicatorClassName={indicatorClass} />
+        <div className="truncate text-[9px] text-[var(--hud-ink-muted)] tabular-nums">
+          {subValue}
+        </div>
+      </CardContent>
+    </Card>
   );
 };
 
-function levelTagStyle(level: LogLevel): string {
+function levelBadgeVariant(
+  level: LogLevel
+): "outline" | "active" | "muted" | "warn" | "alert" {
   switch (level) {
-    case "CMD":
-      return "text-[#D8E2EE]";
     case "JRV":
-      return "text-[var(--hud-accent)]";
+      return "outline";
     case "MOD":
-      return "text-[#FF7A00]";
+      return "warn";
     case "ERR":
-      return "text-[#EF4444]";
+      return "alert";
     default:
-      return "text-[#6E7E94]";
+      return "muted";
   }
 }
 
@@ -79,9 +110,12 @@ export const TelemetryCommandPanel: React.FC<TelemetryCommandPanelProps> = ({
   showCallouts,
   onSendCommand,
   onToggleTask,
+  onAddTask,
   onToggleCallouts,
 }) => {
   const [command, setCommand] = useState("");
+  const [newTaskTitle, setNewTaskTitle] = useState("");
+  const [showTaskAdd, setShowTaskAdd] = useState(false);
   const [history, setHistory] = useState<string[]>([]);
   const [historyIdx, setHistoryIdx] = useState<number>(-1);
   const logEndRef = useRef<HTMLDivElement>(null);
@@ -98,6 +132,15 @@ export const TelemetryCommandPanel: React.FC<TelemetryCommandPanelProps> = ({
     setHistoryIdx(-1);
     onSendCommand(trimmed);
     setCommand("");
+  };
+
+  const handleTaskSubmit = (e: React.FormEvent) => {
+    e.preventDefault();
+    const clean = newTaskTitle.trim();
+    if (!clean) return;
+    onAddTask(clean);
+    setNewTaskTitle("");
+    setShowTaskAdd(false);
   };
 
   const handleKeyDown = (e: React.KeyboardEvent<HTMLInputElement>) => {
@@ -130,21 +173,20 @@ export const TelemetryCommandPanel: React.FC<TelemetryCommandPanelProps> = ({
   const openTasks = tasks.filter((t) => t.status !== "completed").length;
 
   return (
-    <aside className="hud-theme-transition flex h-full w-full flex-col border-l border-[var(--hud-hairline)] bg-[#080D18]">
-      {/* Section Header */}
-      <div className="hud-theme-transition flex h-9 shrink-0 items-center justify-between border-b border-[var(--hud-hairline-dim)] bg-[#060911] px-3">
-        <span className="text-[10px] font-semibold uppercase tracking-[0.14em] text-[#D8E2EE]">
+    <aside className="hud-theme-transition flex h-full w-full flex-col border-t border-struct bg-panel lg:border-l lg:border-t-0">
+      {/* Header */}
+      <div className="flex h-9 shrink-0 items-center justify-between bg-panel-recessed px-3">
+        <span className="text-[10px] font-semibold uppercase tracking-[0.14em] text-foreground">
           SYS TELEMETRY // TERMINAL
         </span>
-        <Badge
-          variant={connectionState === "connected" ? "outline" : "muted"}
-        >
-          {connectionState === "connected" ? "LIVE WS" : "MOCK BUS"}
+        <Badge variant={connectionState === "connected" ? "ok" : "warn"}>
+          {connectionState === "connected" ? "LIVE WS" : "STANDBY"}
         </Badge>
       </div>
+      <Separator />
 
-      {/* 2x2 Hardware Metrics Grid */}
-      <div className="hud-theme-transition grid shrink-0 grid-cols-2 gap-1.5 border-b border-[var(--hud-hairline-dim)] p-2.5">
+      {/* Hardware Telemetry Grid */}
+      <div className="grid shrink-0 grid-cols-2 gap-1.5 p-2.5 sm:grid-cols-4 lg:grid-cols-2">
         <MetricCell
           label="CPU LOAD"
           value={`${telemetry.cpuPercent.toFixed(0)}%`}
@@ -178,77 +220,132 @@ export const TelemetryCommandPanel: React.FC<TelemetryCommandPanelProps> = ({
           percent={telemetry.diskPercent}
         />
       </div>
+      <Separator />
 
-      {/* Synced Task Queue Strip */}
-      <div className="hud-theme-transition shrink-0 border-b border-[var(--hud-hairline-dim)] bg-[#060911] px-3 py-2">
+      {/* Synced Task Queue */}
+      <div className="flex shrink-0 flex-col gap-1.5 bg-panel-recessed px-3 py-2">
         <div className="flex items-center justify-between text-[10px] uppercase tracking-[0.12em]">
-          <span className="text-[#7D8DA3]">
+          <span className="text-[var(--hud-ink-secondary)]">
             TASKS.JSON // {openTasks} OPEN / {tasks.length} TOTAL
           </span>
-          <button
-            type="button"
-            onClick={onToggleCallouts}
-            className="hud-theme-transition text-[9px] text-[var(--hud-accent)] hover:underline"
-          >
-            {showCallouts ? "[HIDE PINS]" : "[PIN TO CORE]"}
-          </button>
+          <div className="flex items-center gap-1.5">
+            <Button
+              type="button"
+              variant="ghost"
+              size="sm"
+              className="h-5 px-1.5 text-[9px]"
+              onClick={() => setShowTaskAdd((prev) => !prev)}
+            >
+              <Plus data-icon="inline-start" />
+              <span>ADD</span>
+            </Button>
+            <Button
+              type="button"
+              variant={showCallouts ? "outline" : "ghost"}
+              size="sm"
+              className="h-5 px-1.5 text-[9px]"
+              onClick={onToggleCallouts}
+            >
+              <span>{showCallouts ? "UNPIN" : "PIN CORE"}</span>
+            </Button>
+          </div>
         </div>
 
-        <div className="mt-1.5 flex max-h-24 flex-col gap-1 overflow-y-auto">
-          {tasks.map((task) => {
-            const done = task.status === "completed";
-            return (
-              <button
-                key={task.id}
-                type="button"
-                onClick={() => onToggleTask(task.id)}
-                className="flex items-center gap-2 border border-transparent px-1 py-0.5 text-left text-[11px] hover:border-[var(--hud-hairline-dim)] hover:bg-[#080D18]"
-              >
-                {done ? (
-                  <CheckSquare className="h-3 w-3 shrink-0 text-[#56667D]" />
-                ) : (
-                  <Square className="h-3 w-3 shrink-0 text-[var(--hud-accent)]" />
-                )}
-                <span className="text-[10px] text-[#56667D] tabular-nums">
-                  {String(task.id).padStart(2, "0")}
-                </span>
-                <span
-                  className={`truncate ${
-                    done ? "text-[#5E6E82] line-through" : "text-[#D8E2EE]"
-                  }`}
+        {showTaskAdd && (
+          <form onSubmit={handleTaskSubmit}>
+            <InputGroup className="h-7 lg:h-7">
+              <InputGroupInput
+                value={newTaskTitle}
+                onChange={(e) => setNewTaskTitle(e.target.value)}
+                placeholder="New task title..."
+                autoFocus
+              />
+              <InputGroupAddon align="inline-end" className="p-0">
+                <InputGroupButton type="submit" size="sm">
+                  LOG
+                </InputGroupButton>
+              </InputGroupAddon>
+            </InputGroup>
+          </form>
+        )}
+
+        {tasks.length === 0 ? (
+          <Empty className="py-2.5">
+            <EmptyHeader>
+              <EmptyMedia>
+                <ListTodo />
+              </EmptyMedia>
+              <EmptyTitle>NO QUEUED TASKS</EmptyTitle>
+              <EmptyDescription>Add a task to sync with tasks.json</EmptyDescription>
+            </EmptyHeader>
+          </Empty>
+        ) : (
+          <div className="flex max-h-24 flex-col gap-1 overflow-y-auto">
+            {tasks.map((task) => {
+              const done = task.status === "completed";
+              return (
+                <button
+                  key={task.id}
+                  type="button"
+                  onClick={() => onToggleTask(task.id)}
+                  className="flex items-center gap-2 border border-transparent px-1 py-0.5 text-left text-[11px] hover:border-struct hover:bg-panel"
                 >
-                  {task.title}
-                </span>
-              </button>
-            );
-          })}
-        </div>
+                  {done ? (
+                    <CheckSquare className="size-3 shrink-0 text-[var(--hud-ink-muted)]" />
+                  ) : (
+                    <Square className="size-3 shrink-0 text-primary" />
+                  )}
+                  <span className="text-[10px] text-[var(--hud-ink-muted)] tabular-nums">
+                    {String(task.id).padStart(2, "0")}
+                  </span>
+                  <span
+                    className={cn(
+                      "truncate",
+                      done
+                        ? "text-[var(--hud-ink-muted)] line-through"
+                        : "text-foreground"
+                    )}
+                  >
+                    {task.title}
+                  </span>
+                </button>
+              );
+            })}
+          </div>
+        )}
       </div>
+      <Separator />
 
-      {/* Streaming Assistant & Telemetry Log */}
+      {/* Streaming Telemetry & Assistant Log */}
       <div className="flex min-h-0 flex-1 flex-col">
-        <div className="hud-theme-transition flex h-7 shrink-0 items-center justify-between border-b border-[var(--hud-hairline-dim)] px-3 text-[9px] uppercase tracking-[0.12em] text-[#5F7087]">
+        <div className="flex h-7 shrink-0 items-center justify-between px-3 text-[9px] uppercase tracking-[0.12em] text-[var(--hud-ink-muted)]">
           <span className="flex items-center gap-1.5">
-            <Terminal className="h-3 w-3 text-[var(--hud-accent)]" />
+            <Terminal className="size-3 text-primary" />
             STREAMING LOGS // {telemetry.ollamaModel}
           </span>
           <span className="tabular-nums">{telemetry.timestamp}</span>
         </div>
+        <Separator />
 
-        <ScrollArea className="flex-1 bg-[#060911] px-2.5 py-2">
-          <div className="flex flex-col gap-1.5 text-[11px] leading-relaxed">
+        <ScrollArea className="flex-1 bg-panel-recessed px-2.5 py-2">
+          <div className="flex flex-col gap-2 text-[11px] leading-relaxed">
             {logs.map((entry) => (
               <div
                 key={entry.id}
-                className="border-l border-[var(--hud-hairline-dim)] pl-2"
+                className="flex flex-col gap-0.5 border-l border-struct pl-2"
               >
                 <div className="flex items-center gap-2 text-[9px] uppercase tracking-[0.1em] tabular-nums">
-                  <span className="text-[#536378]">{entry.timestamp}</span>
-                  <span className={`font-semibold ${levelTagStyle(entry.level)}`}>
-                    [{entry.level}]
+                  <span className="text-[var(--hud-ink-muted)]">
+                    {entry.timestamp}
                   </span>
+                  <Badge
+                    variant={levelBadgeVariant(entry.level)}
+                    className="px-1 py-0 text-[8px]"
+                  >
+                    {entry.level}
+                  </Badge>
                 </div>
-                <p className="break-words text-[11px] text-[#CBD5E1]">
+                <p className="break-words text-[11px] text-foreground/90">
                   {entry.message}
                 </p>
               </div>
@@ -258,22 +355,27 @@ export const TelemetryCommandPanel: React.FC<TelemetryCommandPanelProps> = ({
         </ScrollArea>
       </div>
 
-      {/* Command Input Bar */}
-      <form
-        onSubmit={handleSubmit}
-        className="hud-theme-transition flex shrink-0 items-center gap-1.5 border-t border-[var(--hud-hairline)] bg-[#080D18] p-2.5"
-      >
-        <Input
-          value={command}
-          onChange={(e) => setCommand(e.target.value)}
-          onKeyDown={handleKeyDown}
-          placeholder="CMD // e.g. status, mode gaming, add task ..."
-          aria-label="JARVIS command input"
-        />
-        <Button type="submit" variant="default" size="sm" className="h-8 px-3">
-          <CornerDownLeft className="h-3.5 w-3.5" />
-          <span>EXEC</span>
-        </Button>
+      {/* Command Input Bar using InputGroup */}
+      <Separator />
+      <form onSubmit={handleSubmit} className="shrink-0 bg-panel p-2.5">
+        <InputGroup>
+          <InputGroupAddon>
+            <InputGroupText>CMD&gt;</InputGroupText>
+          </InputGroupAddon>
+          <InputGroupInput
+            value={command}
+            onChange={(e) => setCommand(e.target.value)}
+            onKeyDown={handleKeyDown}
+            placeholder="status, mode gaming, add task ..."
+            aria-label="JARVIS command input"
+          />
+          <InputGroupAddon align="inline-end" className="p-0">
+            <InputGroupButton type="submit" size="sm">
+              <CornerDownLeft data-icon="inline-start" />
+              <span>EXEC</span>
+            </InputGroupButton>
+          </InputGroupAddon>
+        </InputGroup>
       </form>
     </aside>
   );

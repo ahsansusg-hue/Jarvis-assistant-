@@ -5,6 +5,7 @@ import { TopNavBar } from "@/components/TopNavBar";
 import { CadCoreViewport } from "@/components/viewport/CadCoreViewport";
 import { ModeProvider, useModeColor } from "@/context/ModeContext";
 import { useJarvisSocket } from "@/hooks/useJarvisSocket";
+import { cn } from "@/lib/utils";
 import type { CoreGeometry, StackState } from "@/types/jarvis";
 
 const HudWorkspace: React.FC = () => {
@@ -29,6 +30,7 @@ const HudWorkspace: React.FC = () => {
     toggleMic,
     updateSettings,
     toggleTaskStatus,
+    addTask,
     unloadVram,
     sendCommand,
     appendLog,
@@ -42,7 +44,7 @@ const HudWorkspace: React.FC = () => {
       const next: CoreGeometry = prev === "sphere" ? "reactor" : "sphere";
       appendLog(
         "SYS",
-        `CORE GEOMETRY -> ${next === "sphere" ? "GEODESIC SPHERE" : "AXIAL ARC REACTOR"}`
+        `CORE GEOMETRY -> ${next === "sphere" ? "GEODESIC-1280 SPHERE" : "AXIAL ARC REACTOR"}`
       );
       return next;
     });
@@ -108,7 +110,7 @@ const HudWorkspace: React.FC = () => {
   }, [handleToggleGeometry, handleToggleStack, toggleMic]);
 
   return (
-    <div className="flex h-screen w-screen flex-col overflow-hidden bg-[#060911] text-[#D8E2EE]">
+    <div className="flex h-dvh w-screen flex-col overflow-hidden bg-[#060911] text-[#D8E2EE]">
       <TopNavBar
         coreGeometry={coreGeometry}
         stackState={stackState}
@@ -123,12 +125,15 @@ const HudWorkspace: React.FC = () => {
         onTogglePanel={() => setPanelOpen((prev) => !prev)}
       />
 
-      {/* Main Split Workspace: 70% CAD Viewport / 30% Telemetry & Command Panel */}
-      <main className="flex min-h-0 flex-1 overflow-hidden">
+      {/* Responsive Split Workspace:
+          Desktop (lg+): 70% CAD Viewport / 30% Telemetry & Command Panel
+          Mobile/Tablet (<lg): Stacked CAD Viewport above collapsible Telemetry Panel */}
+      <main className="flex min-h-0 flex-1 flex-col overflow-hidden lg:flex-row">
         <section
-          className={`min-w-0 flex-1 p-2 ${
-            panelOpen ? "lg:w-[70%]" : "w-full"
-          }`}
+          className={cn(
+            "min-h-0 min-w-0 flex-1 p-1.5 sm:p-2",
+            panelOpen ? "h-[54%] lg:h-full lg:w-[70%]" : "h-full w-full"
+          )}
         >
           <CadCoreViewport
             coreGeometry={coreGeometry}
@@ -147,7 +152,7 @@ const HudWorkspace: React.FC = () => {
         </section>
 
         {panelOpen && (
-          <section className="h-full w-[30%] min-w-[320px] max-w-[480px] shrink-0">
+          <section className="h-[46%] min-h-0 w-full shrink-0 lg:h-full lg:w-[30%] lg:min-w-[320px] lg:max-w-[480px]">
             <TelemetryCommandPanel
               telemetry={telemetry}
               logs={logs}
@@ -156,6 +161,7 @@ const HudWorkspace: React.FC = () => {
               showCallouts={showCallouts}
               onSendCommand={sendCommand}
               onToggleTask={toggleTaskStatus}
+              onAddTask={addTask}
               onToggleCallouts={handleToggleCallouts}
             />
           </section>

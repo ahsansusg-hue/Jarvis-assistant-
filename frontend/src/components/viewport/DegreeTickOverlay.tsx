@@ -62,7 +62,7 @@ export const DegreeTickOverlay: React.FC<DegreeTickOverlayProps> = ({
         cy="500"
         r="390"
         fill="none"
-        stroke="var(--hud-hairline-dim)"
+        stroke="var(--hud-border-struct)"
         strokeWidth="1"
         className="hud-theme-transition"
       />
@@ -71,10 +71,10 @@ export const DegreeTickOverlay: React.FC<DegreeTickOverlayProps> = ({
         cy="500"
         r="436"
         fill="none"
-        stroke="var(--hud-hairline-dim)"
+        stroke="var(--hud-border-struct)"
         strokeWidth="1"
         strokeDasharray="3 9"
-        opacity="0.55"
+        opacity="0.7"
         className="hud-theme-transition"
       />
 
@@ -84,7 +84,7 @@ export const DegreeTickOverlay: React.FC<DegreeTickOverlayProps> = ({
         y1="500"
         x2="132"
         y2="500"
-        stroke="var(--hud-hairline)"
+        stroke="var(--hud-border-struct)"
         strokeWidth="1"
       />
       <line
@@ -92,7 +92,7 @@ export const DegreeTickOverlay: React.FC<DegreeTickOverlayProps> = ({
         y1="500"
         x2="924"
         y2="500"
-        stroke="var(--hud-hairline)"
+        stroke="var(--hud-border-struct)"
         strokeWidth="1"
       />
       <line
@@ -100,7 +100,7 @@ export const DegreeTickOverlay: React.FC<DegreeTickOverlayProps> = ({
         y1="76"
         x2="500"
         y2="132"
-        stroke="var(--hud-hairline)"
+        stroke="var(--hud-border-struct)"
         strokeWidth="1"
       />
       <line
@@ -108,7 +108,7 @@ export const DegreeTickOverlay: React.FC<DegreeTickOverlayProps> = ({
         y1="868"
         x2="500"
         y2="924"
-        stroke="var(--hud-hairline)"
+        stroke="var(--hud-border-struct)"
         strokeWidth="1"
       />
 

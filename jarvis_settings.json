@@ -12,8 +12,8 @@
   "dev_ui_theme": "default_sphere",
   "dev_dot_count": 114,
   "dev_pulse_intensity": 1.35,
-  "dev_explode_amount": 1.0,
-  "batla_quote": "JA CHAT SEY KOUD JA",
+  "dev_explode_amount": 1,
+  "batla_quote": "airplane",
   "intro_tweak": {
     "enabled": true,
     "persona_tone": "Sharp, witty, loyal engineering companion",

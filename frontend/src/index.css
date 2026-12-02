@@ -6,15 +6,21 @@
   --radius: 0px;
   --hud-canvas: #060911;
   --hud-surface: #080d18;
-  --hud-surface-elevated: #0a101d;
+  --hud-surface-recessed: #05080f;
+  --hud-surface-elevated: #0c1220;
+  --hud-border-struct: #1c2536;
   --hud-accent: #00e5ff;
   --hud-accent-rgb: 0, 229, 255;
-  --hud-bright: #51efff;
-  --hud-hairline: #045362;
-  --hud-hairline-dim: #052c37;
-  --hud-ink: #d8e2ee;
-  --hud-ink-muted: #6e7e94;
+  --hud-bright: #5cecff;
+  --hud-hairline: #134a5d;
+  --hud-hairline-dim: #101b2a;
+  --hud-ink: #e2e8f0;
+  --hud-ink-secondary: #8a99ae;
+  --hud-ink-muted: #526277;
   --hud-ink-on-accent: #060911;
+  --hud-status-ok: #00e096;
+  --hud-status-warn: #f59e0b;
+  --hud-status-crit: #ef4444;
 }
 
 @layer base {
@@ -49,26 +55,28 @@
   transition-timing-function: cubic-bezier(0.22, 1, 0.36, 1);
 }
 
-/* Flat technical CAD grid background (subtle 1px schematic pitch, zero gradients) */
+/* Precision CAD drafting grid (matte obsidian + ultra-fine neutral slate pitch) */
 .cad-grid-bg {
   background-color: #060911;
   background-image:
-    linear-gradient(to right, rgba(var(--hud-accent-rgb), 0.045) 1px, transparent 1px),
-    linear-gradient(to bottom, rgba(var(--hud-accent-rgb), 0.045) 1px, transparent 1px);
-  background-size: 40px 40px;
+    linear-gradient(to right, rgba(138, 153, 174, 0.045) 1px, transparent 1px),
+    linear-gradient(to bottom, rgba(138, 153, 174, 0.045) 1px, transparent 1px),
+    linear-gradient(to right, rgba(var(--hud-accent-rgb), 0.03) 1px, transparent 1px),
+    linear-gradient(to bottom, rgba(var(--hud-accent-rgb), 0.03) 1px, transparent 1px);
+  background-size: 32px 32px, 32px 32px, 160px 160px, 160px 160px;
 }
 
 /* Crisp square scrollbars */
 ::-webkit-scrollbar {
-  width: 6px;
-  height: 6px;
+  width: 5px;
+  height: 5px;
 }
 ::-webkit-scrollbar-track {
-  background: #060911;
-  border-left: 1px solid var(--hud-hairline-dim);
+  background: var(--hud-surface-recessed);
+  border-left: 1px solid var(--hud-border-struct);
 }
 ::-webkit-scrollbar-thumb {
-  background: var(--hud-hairline);
+  background: var(--hud-border-struct);
 }
 ::-webkit-scrollbar-thumb:hover {
   background: var(--hud-accent);

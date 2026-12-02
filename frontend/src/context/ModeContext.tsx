@@ -46,11 +46,11 @@ function buildModePalette(mode: JarvisMode): ModePalette {
     code: def.code,
     accent,
     accentRgb: `${r}, ${g}, ${b}`,
-    bright: lerpHex(accent, "#E6F4F8", 0.35),
-    hairline: lerpHex("#060911", accent, 0.34),
-    hairlineDim: lerpHex("#060911", accent, 0.16),
+    bright: lerpHex(accent, "#E2E8F0", 0.35),
+    hairline: lerpHex("#182232", accent, 0.24),
+    hairlineDim: lerpHex("#111825", accent, 0.1),
     surface: "#080D18",
-    surfaceElevated: "#0A101D",
+    surfaceElevated: "#0C1220",
   };
 }
 

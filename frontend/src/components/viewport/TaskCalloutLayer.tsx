@@ -1,4 +1,13 @@
 import React from "react";
+import { ListTodo } from "lucide-react";
+import {
+  Empty,
+  EmptyDescription,
+  EmptyHeader,
+  EmptyMedia,
+  EmptyTitle,
+} from "@/components/ui/empty";
+import { cn } from "@/lib/utils";
 import type { JarvisTask } from "@/types/jarvis";
 
 export interface ProjectedTaskCoord {
@@ -50,7 +59,7 @@ export const TaskCalloutLayer: React.FC<TaskCalloutLayerProps> = ({
               fill="none"
               stroke={
                 task.status === "completed"
-                  ? "var(--hud-hairline)"
+                  ? "var(--hud-border-struct)"
                   : "var(--hud-accent)"
               }
               strokeWidth="1"
@@ -66,7 +75,7 @@ export const TaskCalloutLayer: React.FC<TaskCalloutLayerProps> = ({
               y="-10"
               fill={
                 task.status === "completed"
-                  ? "var(--hud-hairline)"
+                  ? "var(--hud-border-struct)"
                   : "var(--hud-accent)"
               }
             />
@@ -88,24 +97,27 @@ export const TaskCalloutLayer: React.FC<TaskCalloutLayerProps> = ({
               onToggleTask(task.id);
             }}
             title="Click to toggle task status"
-            className="hud-theme-transition pointer-events-auto absolute left-0 top-0 w-[210px] rounded-none border border-[var(--hud-hairline)] bg-[#080D18] px-2.5 py-1.5 text-left hover:border-[var(--hud-accent)]"
+            className="hud-theme-transition pointer-events-auto absolute left-0 top-0 w-[210px] rounded-none border border-struct bg-panel px-2.5 py-1.5 text-left hover:border-primary"
             style={{ transform: "translate3d(-999px, -999px, 0)" }}
           >
             <div className="flex items-center justify-between gap-2 text-[9px] font-semibold uppercase tracking-[0.12em] tabular-nums">
               <span
-                className={
-                  isDone ? "text-[#6E7E94]" : "text-[var(--hud-accent)]"
-                }
+                className={cn(
+                  isDone ? "text-[var(--hud-ink-muted)]" : "text-primary"
+                )}
               >
                 T-{String(task.id).padStart(2, "0")} //{" "}
                 {isDone ? "COMPLETED" : "ACTIVE"}
               </span>
-              <span className="text-[#56667D]">[SYNC]</span>
+              <span className="text-[var(--hud-ink-muted)]">[SYNC]</span>
             </div>
             <div
-              className={`mt-0.5 truncate text-[11px] tabular-nums ${
-                isDone ? "text-[#6E7E94] line-through" : "text-[#D8E2EE]"
-              }`}
+              className={cn(
+                "mt-0.5 truncate text-[11px] tabular-nums",
+                isDone
+                  ? "text-[var(--hud-ink-muted)] line-through"
+                  : "text-foreground"
+              )}
             >
               {task.title}
             </div>
@@ -114,8 +126,16 @@ export const TaskCalloutLayer: React.FC<TaskCalloutLayerProps> = ({
       })}
 
       {pinned.length === 0 && (
-        <div className="absolute left-1/2 top-6 -translate-x-1/2 border border-[var(--hud-hairline)] bg-[#080D18] px-3 py-1 text-[10px] uppercase tracking-[0.12em] text-[#6E7E94]">
-          TASK QUEUE EMPTY // NO RADIAL CALLOUTS
+        <div className="absolute left-1/2 top-8 -translate-x-1/2">
+          <Empty className="bg-panel px-4 py-3">
+            <EmptyHeader>
+              <EmptyMedia>
+                <ListTodo />
+              </EmptyMedia>
+              <EmptyTitle>TASK QUEUE EMPTY</EmptyTitle>
+              <EmptyDescription>No radial task callouts pinned</EmptyDescription>
+            </EmptyHeader>
+          </Empty>
         </div>
       )}
     </div>
