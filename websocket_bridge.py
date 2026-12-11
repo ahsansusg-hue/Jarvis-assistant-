@@ -200,19 +200,50 @@ class JarvisBridgeRuntime:
         ):
             return
 
-        def _worker() -> None:
+        def _on_start() -> None:
+            self.broadcast_threadsafe(
+                {"type": "speaking", "isSpeaking": True, "audioAmplitude": 0.72}
+            )
+
+        def _on_end() -> None:
+            self.broadcast_threadsafe(
+                {"type": "speaking", "isSpeaking": False, "audioAmplitude": 0.0}
+            )
+
+        if hasattr(self.speaker, "enqueue"):
+            self.speaker.enqueue(text, on_start=_on_start, on_end=_on_end)
+            return
+
+        def _fallback_worker() -> None:
             with self._speak_lock:
-                self.broadcast_threadsafe(
-                    {"type": "speaking", "isSpeaking": True, "audioAmplitude": 0.72}
-                )
+                _on_start()
                 try:
                     self.speaker.speak(text)
                 finally:
-                    self.broadcast_threadsafe(
-                        {"type": "speaking", "isSpeaking": False, "audioAmplitude": 0.0}
-                    )
+                    _on_end()
 
-        threading.Thread(target=_worker, daemon=True).start()
+        threading.Thread(target=_fallback_worker, daemon=True).start()
+       
+
+    def _detect_mode_intent(self, lower: str) -> Optional[str]:
+        mode_phrases = {
+            "Normal": ("mode normal", "normal mode", "switch to normal", "activate normal", "normal"),
+            "Gaming": ("mode gaming", "gaming mode", "switch to gaming", "activate gaming", "game mode", "gaming"),
+            "Productivity": ("mode productivity", "productivity mode", "switch to productivity", "activate productivity", "work mode", "focus mode", "productivity"),
+            "Batla": ("mode batla", "batla mode", "switch to batla", "activate batla", "batla"),
+        }
+        cleaned = " ".join("".join(ch if ch.isalnum() or ch.isspace() else " " for ch in lower).split())
+        if cleaned.startswith("mode "):
+            arg = cleaned.replace("mode ", "", 1).strip()
+            for candidate in mode_phrases:
+                if candidate.lower() == arg:
+                    return candidate
+        for candidate, phrases in mode_phrases.items():
+            if any(cleaned == p or cleaned.endswith(f" {p}") or f" {p} " in f" {cleaned} " for p in phrases):
+                if candidate == "Gaming" and cleaned == "gaming" and "mode" not in cleaned and "switch" not in cleaned and "activate" not in cleaned:
+                    continue
+                return candidate
+        return None
 
     def execute_command(self, text: str) -> str:
         clean = (text or "").strip()
@@ -221,26 +252,23 @@ class JarvisBridgeRuntime:
 
         lower = clean.lower()
 
-        # Fast-path: Mode switch via command
-        if lower.startswith("mode "):
-            mode_arg = lower.replace("mode ", "", 1).strip()
-            for candidate in ("Normal", "Gaming", "Productivity", "Batla"):
-                if candidate.lower() == mode_arg:
-                    res = self.mode_engine.activate_mode(candidate)
-                    self.broadcast_threadsafe(
-                        {
-                            "type": "mode_changed",
-                            "activeMode": self.config.settings.get("active_mode"),
-                            "message": res,
-                            "timestamp": now_hms(),
-                        }
-                    )
-                    self.emit_log("JRV", res)
-                    self.speak_async(res)
-                    return res
+        detected_mode = self._detect_mode_intent(lower)
+        if detected_mode:
+            res = self.mode_engine.activate_mode(detected_mode, force=True)
+            self.broadcast_threadsafe(
+                {
+                    "type": "mode_changed",
+                    "activeMode": self.config.settings.get("active_mode"),
+                    "message": res,
+                    "timestamp": now_hms(),
+                }
+            )
+            self.emit_log("JRV", res)
+            self.speak_async(res)
+            return res
 
         # Fast-path: VRAM unload
-        if any(p in lower for p in ("gaming mode", "unload model", "free vram", "unload vram", "clear vram")):
+        if any(p in lower for p in ("unload model", "free vram", "unload vram", "clear vram")):
             res = self.brain.unload_model()
             self.emit_log("JRV", res)
             self.speak_async(res)
@@ -508,18 +536,20 @@ async def websocket_endpoint(websocket: WebSocket) -> None:
 
             elif msg_type == "set_mode":
                 mode_name = str(msg.get("mode", "Normal"))
+                prev_mode = runtime.config.settings.get("active_mode", "Normal")
                 res = await asyncio.to_thread(
-                    runtime.mode_engine.activate_mode, mode_name
+                    runtime.mode_engine.activate_mode, mode_name, False
                 )
                 active = runtime.config.settings.get("active_mode", "Normal")
-                await runtime.broadcast(
-                    {
-                        "type": "mode_changed",
-                        "activeMode": active,
-                        "message": res,
-                        "timestamp": now_hms(),
-                    }
-                )
+                if active != prev_mode:
+                    await runtime.broadcast(
+                        {
+                            "type": "mode_changed",
+                            "activeMode": active,
+                            "message": res,
+                            "timestamp": now_hms(),
+                        }
+                    )
 
             elif msg_type == "toggle_mic":
                 enabled = bool(msg.get("enabled", False))

@@ -22,6 +22,7 @@ const HudWorkspace: React.FC = () => {
     settings,
     tasks,
     telemetry,
+    telemetryHistory,
     logs,
     isSpeaking,
     isListening,
@@ -40,44 +41,35 @@ const HudWorkspace: React.FC = () => {
   });
 
   const handleToggleGeometry = useCallback(() => {
-    setCoreGeometry((prev) => {
-      const next: CoreGeometry = prev === "sphere" ? "reactor" : "sphere";
-      appendLog(
-        "SYS",
-        `CORE GEOMETRY -> ${next === "sphere" ? "GEODESIC-1280 SPHERE" : "AXIAL ARC REACTOR"}`
-      );
-      return next;
-    });
-  }, [appendLog]);
-
-  const handleToggleStack = useCallback(() => {
-    setStackState((prev) => {
-      const next: StackState = prev === "locked" ? "exploded" : "locked";
-      if (next === "exploded" && coreGeometry === "sphere") {
-        setCoreGeometry("reactor");
-        appendLog(
-          "SYS",
-          "AXIAL STACK -> EXPLODED // SWITCHED CORE TO 5-PART ARC REACTOR"
-        );
-      } else {
-        appendLog("SYS", `AXIAL STACK -> ${next.toUpperCase()}`);
-      }
-      return next;
-    });
+    const next: CoreGeometry = coreGeometry === "sphere" ? "reactor" : "sphere";
+    setCoreGeometry(next);
+    appendLog(
+      "SYS",
+      `CORE: ${next === "sphere" ? "GEODESIC 1280" : "AXIAL REACTOR"}`
+    );
   }, [appendLog, coreGeometry]);
 
+  const handleToggleStack = useCallback(() => {
+    const next: StackState = stackState === "locked" ? "exploded" : "locked";
+    setStackState(next);
+    if (next === "exploded" && coreGeometry === "sphere") {
+      setCoreGeometry("reactor");
+      appendLog("SYS", "STACK: EXPLODED (AXIAL REACTOR)");
+    } else {
+      appendLog("SYS", `STACK: ${next.toUpperCase()}`);
+    }
+  }, [appendLog, coreGeometry, stackState]);
+
   const handleToggleCallouts = useCallback(() => {
-    setShowCallouts((prev) => {
-      const next = !prev;
-      appendLog(
-        "SYS",
-        next
-          ? `RADIAL TASK CALLOUTS PINNED (${tasks.length} TASKS)`
-          : "RADIAL TASK CALLOUTS HIDDEN"
-      );
-      return next;
-    });
-  }, [appendLog, tasks.length]);
+    const next = !showCallouts;
+    setShowCallouts(next);
+    appendLog(
+      "SYS",
+      next
+        ? `TASK CALLOUTS PINNED (${tasks.length})`
+        : "TASK CALLOUTS HIDDEN"
+    );
+  }, [appendLog, showCallouts, tasks.length]);
 
   useEffect(() => {
     const onKeyDown = (e: KeyboardEvent) => {
@@ -110,7 +102,7 @@ const HudWorkspace: React.FC = () => {
   }, [handleToggleGeometry, handleToggleStack, toggleMic]);
 
   return (
-    <div className="flex h-dvh w-screen flex-col overflow-hidden bg-[#060911] text-[#D8E2EE]">
+    <div className="flex h-dvh w-screen flex-col overflow-hidden bg-canvas text-foreground">
       <TopNavBar
         coreGeometry={coreGeometry}
         stackState={stackState}
@@ -155,6 +147,7 @@ const HudWorkspace: React.FC = () => {
           <section className="h-[46%] min-h-0 w-full shrink-0 lg:h-full lg:w-[30%] lg:min-w-[320px] lg:max-w-[480px]">
             <TelemetryCommandPanel
               telemetry={telemetry}
+              telemetryHistory={telemetryHistory}
               logs={logs}
               tasks={tasks}
               connectionState={connectionState}

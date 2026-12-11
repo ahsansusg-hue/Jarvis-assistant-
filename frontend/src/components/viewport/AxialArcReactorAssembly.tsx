@@ -1,9 +1,10 @@
 import React, { useEffect, useMemo, useRef } from "react";
 import { useFrame } from "@react-three/fiber";
 import * as THREE from "three";
+import type { ModePalette } from "@/types/jarvis";
 
 interface AxialArcReactorAssemblyProps {
-  accentColor: string;
+  palette: ModePalette;
   isSpeaking: boolean;
   audioAmplitude: number;
   exploded: boolean;
@@ -18,7 +19,7 @@ const COIL_TURNS = 6;
 const STATOR_RODS = 8;
 
 export const AxialArcReactorAssembly: React.FC<AxialArcReactorAssemblyProps> = ({
-  accentColor,
+  palette,
   isSpeaking,
   audioAmplitude,
   exploded,
@@ -34,21 +35,41 @@ export const AxialArcReactorAssembly: React.FC<AxialArcReactorAssemblyProps> = (
   const guideVectorsMatRef = useRef<THREE.LineBasicMaterial>(null);
   const wireframeMatRef = useRef<THREE.LineBasicMaterial>(null);
 
-  const targetColor = useMemo(() => new THREE.Color(accentColor), [accentColor]);
-  const liveColor = useMemo(() => new THREE.Color(accentColor), []);
-  const dimColor = useMemo(() => new THREE.Color("#0C1320"), []);
+  const targetShadow = useMemo(
+    () => new THREE.Color(palette.shadowDeep),
+    [palette.shadowDeep]
+  );
+  const targetAmbient = useMemo(
+    () => new THREE.Color(palette.ambient),
+    [palette.ambient]
+  );
+  const targetMid = useMemo(() => new THREE.Color(palette.mid), [palette.mid]);
+  const targetAccent = useMemo(
+    () => new THREE.Color(palette.accent),
+    [palette.accent]
+  );
+  const targetSpecular = useMemo(
+    () => new THREE.Color(palette.specular),
+    [palette.specular]
+  );
+
+  const liveShadow = useMemo(() => new THREE.Color(palette.shadowDeep), []);
+  const liveAmbient = useMemo(() => new THREE.Color(palette.ambient), []);
+  const liveMid = useMemo(() => new THREE.Color(palette.mid), []);
+  const liveAccent = useMemo(() => new THREE.Color(palette.accent), []);
+  const liveSpecular = useMemo(() => new THREE.Color(palette.specular), []);
   const scratchColor = useMemo(() => new THREE.Color(), []);
 
   const explodeProgress = useRef(exploded ? 1 : 0);
   const speechSmooth = useRef(0);
 
-  // Shared selective-emissive materials (toneMapped: false for HDR bloom pass)
+  // Selective HDR emissive materials (toneMapped: false)
   const bezelGlowMaterial = useMemo(
     () =>
       new THREE.MeshStandardMaterial({
-        color: accentColor,
-        emissive: accentColor,
-        emissiveIntensity: 2.5,
+        color: palette.accent,
+        emissive: palette.accent,
+        emissiveIntensity: 2.35,
         roughness: 0.2,
         metalness: 0.1,
         toneMapped: false,
@@ -60,9 +81,9 @@ export const AxialArcReactorAssembly: React.FC<AxialArcReactorAssemblyProps> = (
   const dishOpticalRingMaterial = useMemo(
     () =>
       new THREE.MeshStandardMaterial({
-        color: accentColor,
-        emissive: accentColor,
-        emissiveIntensity: 2.0,
+        color: palette.accent,
+        emissive: palette.accent,
+        emissiveIntensity: 1.9,
         roughness: 0.25,
         metalness: 0.2,
         toneMapped: false,
@@ -74,9 +95,9 @@ export const AxialArcReactorAssembly: React.FC<AxialArcReactorAssemblyProps> = (
   const pinTipGlowMaterial = useMemo(
     () =>
       new THREE.MeshStandardMaterial({
-        color: accentColor,
-        emissive: accentColor,
-        emissiveIntensity: 2.7,
+        color: palette.specular,
+        emissive: palette.specular,
+        emissiveIntensity: 2.55,
         roughness: 0.15,
         metalness: 0.1,
         toneMapped: false,
@@ -88,9 +109,9 @@ export const AxialArcReactorAssembly: React.FC<AxialArcReactorAssemblyProps> = (
   const plasmaCoreMaterial = useMemo(
     () =>
       new THREE.MeshStandardMaterial({
-        color: accentColor,
-        emissive: accentColor,
-        emissiveIntensity: 2.9,
+        color: palette.specular,
+        emissive: palette.specular,
+        emissiveIntensity: 2.8,
         roughness: 0.15,
         metalness: 0.05,
         toneMapped: false,
@@ -99,7 +120,7 @@ export const AxialArcReactorAssembly: React.FC<AxialArcReactorAssemblyProps> = (
     []
   );
 
-  // Shared machined metallic / obsidian structural materials (below bloom threshold)
+  // Tonal machined structural materials (tinted subtly by mode shadow/mid stops)
   const gunmetalMaterial = useMemo(
     () =>
       new THREE.MeshStandardMaterial({
@@ -113,7 +134,7 @@ export const AxialArcReactorAssembly: React.FC<AxialArcReactorAssemblyProps> = (
   const brushedAlloyMaterial = useMemo(
     () =>
       new THREE.MeshStandardMaterial({
-        color: "#8D9DB0",
+        color: "#8A99AE",
         metalness: 0.78,
         roughness: 0.32,
       }),
@@ -123,14 +144,24 @@ export const AxialArcReactorAssembly: React.FC<AxialArcReactorAssemblyProps> = (
   const cradleDarkMaterial = useMemo(
     () =>
       new THREE.MeshStandardMaterial({
-        color: "#111824",
+        color: "#111113",
         metalness: 0.76,
         roughness: 0.42,
       }),
     []
   );
 
-  // Precision CAD Edge Wireframe Geometries
+  const pinShaftMaterial = useMemo(
+    () =>
+      new THREE.MeshStandardMaterial({
+        color: palette.mid,
+        metalness: 0.7,
+        roughness: 0.28,
+      }),
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+    []
+  );
+
   const {
     datumAxisGeo,
     axialGuidesGeo,
@@ -205,6 +236,7 @@ export const AxialArcReactorAssembly: React.FC<AxialArcReactorAssemblyProps> = (
       gunmetalMaterial.dispose();
       brushedAlloyMaterial.dispose();
       cradleDarkMaterial.dispose();
+      pinShaftMaterial.dispose();
       datumAxisGeo.dispose();
       axialGuidesGeo.dispose();
       bezelBlockEdgesGeo.dispose();
@@ -221,6 +253,7 @@ export const AxialArcReactorAssembly: React.FC<AxialArcReactorAssemblyProps> = (
     gunmetalMaterial,
     brushedAlloyMaterial,
     cradleDarkMaterial,
+    pinShaftMaterial,
     datumAxisGeo,
     axialGuidesGeo,
     bezelBlockEdgesGeo,
@@ -315,9 +348,13 @@ export const AxialArcReactorAssembly: React.FC<AxialArcReactorAssemblyProps> = (
   useFrame((state, delta) => {
     const dt = Math.min(0.05, delta);
     const t = state.clock.elapsedTime;
+    const rate = 1 - Math.exp(-9 * dt);
 
-    // Smooth reactive mode color interpolation across all emissive & hairline surfaces
-    liveColor.lerp(targetColor, 1 - Math.exp(-10 * dt));
+    liveShadow.lerp(targetShadow, rate);
+    liveAmbient.lerp(targetAmbient, rate);
+    liveMid.lerp(targetMid, rate);
+    liveAccent.lerp(targetAccent, rate);
+    liveSpecular.lerp(targetSpecular, rate);
 
     const targetSpeech = isSpeaking ? Math.max(0.24, audioAmplitude) : 0;
     speechSmooth.current +=
@@ -325,28 +362,37 @@ export const AxialArcReactorAssembly: React.FC<AxialArcReactorAssemblyProps> = (
 
     const pulseBoost = 1 + speechSmooth.current * 0.65 + 0.08 * Math.sin(t * 2.2);
 
-    bezelGlowMaterial.color.copy(liveColor);
-    bezelGlowMaterial.emissive.copy(liveColor);
+    // Multi-stop housing tinting
+    scratchColor.set("#181A20").lerp(liveShadow, 0.42);
+    cradleDarkMaterial.color.copy(scratchColor);
+
+    scratchColor.set("#1E2430").lerp(liveAmbient, 0.35);
+    gunmetalMaterial.color.copy(scratchColor);
+
+    pinShaftMaterial.color.copy(liveMid);
+
+    // Selective HDR emissives (accent for perimeter rings, specular for core & pins)
+    bezelGlowMaterial.color.copy(liveAccent);
+    bezelGlowMaterial.emissive.copy(liveAccent);
     bezelGlowMaterial.emissiveIntensity = 2.35 * pulseBoost;
 
-    dishOpticalRingMaterial.color.copy(liveColor);
-    dishOpticalRingMaterial.emissive.copy(liveColor);
+    dishOpticalRingMaterial.color.copy(liveAccent);
+    dishOpticalRingMaterial.emissive.copy(liveAccent);
     dishOpticalRingMaterial.emissiveIntensity = 1.9 * pulseBoost;
 
-    pinTipGlowMaterial.color.copy(liveColor);
-    pinTipGlowMaterial.emissive.copy(liveColor);
-    pinTipGlowMaterial.emissiveIntensity = 2.6 * pulseBoost;
+    pinTipGlowMaterial.color.copy(liveSpecular);
+    pinTipGlowMaterial.emissive.copy(liveSpecular);
+    pinTipGlowMaterial.emissiveIntensity = 2.55 * pulseBoost;
 
-    plasmaCoreMaterial.color.copy(liveColor);
-    plasmaCoreMaterial.emissive.copy(liveColor);
+    plasmaCoreMaterial.color.copy(liveSpecular);
+    plasmaCoreMaterial.emissive.copy(liveSpecular);
     plasmaCoreMaterial.emissiveIntensity = 2.85 * pulseBoost;
 
     if (wireframeMatRef.current) {
-      scratchColor.copy(dimColor).lerp(liveColor, 0.45);
+      scratchColor.copy(liveMid).lerp(liveAccent, 0.38);
       wireframeMatRef.current.color.copy(scratchColor);
     }
 
-    // Critically damped mechanical axial separation
     const targetExplode = exploded ? 1 : 0;
     explodeProgress.current +=
       (targetExplode - explodeProgress.current) * (1 - Math.exp(-7.5 * dt));
@@ -376,12 +422,12 @@ export const AxialArcReactorAssembly: React.FC<AxialArcReactorAssemblyProps> = (
     }
 
     if (axisLineMatRef.current) {
-      axisLineMatRef.current.color.copy(liveColor);
+      axisLineMatRef.current.color.copy(liveAccent);
       axisLineMatRef.current.opacity = 0.22 + e * 0.45;
     }
     if (guideVectorsMatRef.current) {
-      guideVectorsMatRef.current.color.copy(liveColor);
-      guideVectorsMatRef.current.opacity = 0.08 + e * 0.32;
+      guideVectorsMatRef.current.color.copy(liveMid);
+      guideVectorsMatRef.current.opacity = 0.14 + e * 0.38;
     }
 
     if (rootRef.current) {
@@ -391,11 +437,10 @@ export const AxialArcReactorAssembly: React.FC<AxialArcReactorAssemblyProps> = (
 
   return (
     <group ref={rootRef}>
-      {/* Central CAD datum axis & exploded depth-separation guide vectors */}
       <lineSegments geometry={datumAxisGeo}>
         <lineBasicMaterial
           ref={axisLineMatRef}
-          color={accentColor}
+          color={palette.accent}
           transparent
           opacity={0.25}
         />
@@ -403,9 +448,9 @@ export const AxialArcReactorAssembly: React.FC<AxialArcReactorAssemblyProps> = (
       <lineSegments geometry={axialGuidesGeo}>
         <lineBasicMaterial
           ref={guideVectorsMatRef}
-          color={accentColor}
+          color={palette.mid}
           transparent
-          opacity={0.12}
+          opacity={0.14}
         />
       </lineSegments>
 
@@ -439,13 +484,11 @@ export const AxialArcReactorAssembly: React.FC<AxialArcReactorAssemblyProps> = (
               <boxGeometry args={[0.18, 0.11, 0.44]} />
             </mesh>
             <lineSegments geometry={bezelBlockEdgesGeo}>
-              <lineBasicMaterial ref={wireframeMatRef} color={accentColor} />
+              <lineBasicMaterial ref={wireframeMatRef} color={palette.mid} />
             </lineSegments>
-            {/* Selective emissive core arc segment */}
             <mesh position={[-0.075, 0, 0]} material={bezelGlowMaterial}>
               <boxGeometry args={[0.045, 0.055, 0.36]} />
             </mesh>
-            {/* Outer retaining clamp */}
             <mesh position={[0.08, 0.015, 0]} material={brushedAlloyMaterial}>
               <boxGeometry args={[0.04, 0.13, 0.14]} />
             </mesh>
@@ -461,16 +504,19 @@ export const AxialArcReactorAssembly: React.FC<AxialArcReactorAssemblyProps> = (
         <mesh position={[0, -0.02, 0]}>
           <cylinderGeometry args={[0.92, 0.44, 0.095, 48, 1, true]} />
           <meshStandardMaterial
-            color="#56667A"
+            color="#52525B"
             metalness={0.68}
             roughness={0.38}
             side={THREE.DoubleSide}
           />
         </mesh>
         <lineSegments geometry={dishRimEdgesGeo} position={[0, 0.01, 0]}>
-          <lineBasicMaterial color={accentColor} transparent opacity={0.42} />
+          <lineBasicMaterial
+            color={palette.mid}
+            transparent
+            opacity={0.45}
+          />
         </lineSegments>
-        {/* Recessed optical energy ring */}
         <mesh
           rotation={[Math.PI / 2, 0, 0]}
           position={[0, -0.055, 0]}
@@ -496,7 +542,11 @@ export const AxialArcReactorAssembly: React.FC<AxialArcReactorAssemblyProps> = (
           <cylinderGeometry args={[0.84, 0.84, 0.068, 48, 1, true]} />
         </mesh>
         <lineSegments geometry={collarEdgesGeo}>
-          <lineBasicMaterial color={accentColor} transparent opacity={0.38} />
+          <lineBasicMaterial
+            color={palette.mid}
+            transparent
+            opacity={0.42}
+          />
         </lineSegments>
         <mesh rotation={[Math.PI / 2, 0, 0]} material={brushedAlloyMaterial}>
           <torusGeometry args={[0.82, 0.028, 10, 56]} />
@@ -523,13 +573,8 @@ export const AxialArcReactorAssembly: React.FC<AxialArcReactorAssemblyProps> = (
             <mesh material={gunmetalMaterial}>
               <cylinderGeometry args={[0.026, 0.03, 0.05, 10]} />
             </mesh>
-            <mesh position={[0, 0.045, 0]}>
+            <mesh position={[0, 0.045, 0]} material={pinShaftMaterial}>
               <cylinderGeometry args={[0.017, 0.02, 0.14, 10]} />
-              <meshStandardMaterial
-                color="#3B82F6"
-                metalness={0.7}
-                roughness={0.28}
-              />
             </mesh>
             <mesh position={[0, 0.125, 0]} material={pinTipGlowMaterial}>
               <cylinderGeometry args={[0.024, 0.024, 0.03, 12]} />
@@ -540,7 +585,6 @@ export const AxialArcReactorAssembly: React.FC<AxialArcReactorAssemblyProps> = (
 
       {/* 4. Copper Electromagnetic Winding Spool Core */}
       <group ref={coilRef}>
-        {/* Selective emissive inner plasma core & rings */}
         <mesh material={plasmaCoreMaterial}>
           <cylinderGeometry args={[0.26, 0.26, 0.25, 32]} />
         </mesh>
@@ -559,7 +603,6 @@ export const AxialArcReactorAssembly: React.FC<AxialArcReactorAssemblyProps> = (
           <torusGeometry args={[0.31, 0.014, 10, 48]} />
         </mesh>
 
-        {/* Machined dark stator core sleeve & flanged end-plates */}
         <mesh material={gunmetalMaterial}>
           <cylinderGeometry args={[0.37, 0.37, 0.2, 32, 1, true]} />
         </mesh>
@@ -567,13 +610,21 @@ export const AxialArcReactorAssembly: React.FC<AxialArcReactorAssemblyProps> = (
           <cylinderGeometry args={[0.5, 0.5, 0.024, 32]} />
         </mesh>
         <lineSegments geometry={flangeEdgesGeo} position={[0, 0.13, 0]}>
-          <lineBasicMaterial color={accentColor} transparent opacity={0.45} />
+          <lineBasicMaterial
+            color={palette.accent}
+            transparent
+            opacity={0.45}
+          />
         </lineSegments>
         <mesh position={[0, -0.13, 0]} material={brushedAlloyMaterial}>
           <cylinderGeometry args={[0.5, 0.5, 0.024, 32]} />
         </mesh>
         <lineSegments geometry={flangeEdgesGeo} position={[0, -0.13, 0]}>
-          <lineBasicMaterial color={accentColor} transparent opacity={0.45} />
+          <lineBasicMaterial
+            color={palette.accent}
+            transparent
+            opacity={0.45}
+          />
         </lineSegments>
 
         {statorRodItems.map((rod) => (
@@ -586,7 +637,6 @@ export const AxialArcReactorAssembly: React.FC<AxialArcReactorAssemblyProps> = (
           </mesh>
         ))}
 
-        {/* 6 layered copper electromagnetic winding coils */}
         {Array.from({ length: COIL_TURNS }, (_, i) => {
           const yOff = -0.09 + i * 0.036;
           return (
@@ -615,7 +665,11 @@ export const AxialArcReactorAssembly: React.FC<AxialArcReactorAssemblyProps> = (
           <cylinderGeometry args={[0.52, 0.46, 0.07, 32]} />
         </mesh>
         <lineSegments geometry={cradleBaseEdgesGeo} position={[0, -0.16, 0]}>
-          <lineBasicMaterial color={accentColor} transparent opacity={0.35} />
+          <lineBasicMaterial
+            color={palette.mid}
+            transparent
+            opacity={0.4}
+          />
         </lineSegments>
         <mesh
           position={[0, -0.125, 0]}

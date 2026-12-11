@@ -26,14 +26,14 @@ const DEFAULT_SETTINGS: JarvisSettings = {
   batla_quote: "JA CHAT SEY KOUD JA",
   modes: {
     Normal: {
-      color: "#00E5FF",
+      color: "#54ACBF",
       apps: [],
       prompt_modifier: "Respond clearly, concisely, and helpfully.",
       current_game: "",
       unload_vram: true,
     },
     Gaming: {
-      color: "#FF7A00",
+      color: "#B4182D",
       apps: [],
       current_game: "D:/Games/Blasphemous/Blasphemous 2/Blasphemous 2.exe",
       unload_vram: true,
@@ -41,13 +41,13 @@ const DEFAULT_SETTINGS: JarvisSettings = {
         "Keep responses ultra-brief so the user can focus on gaming.",
     },
     Productivity: {
-      color: "#00FF9D",
+      color: "#E4E4E7",
       apps: ["code"],
       prompt_modifier:
         "Maximize precision, structure, and actionable engineering depth for productivity tasks.",
     },
     Batla: {
-      color: "#B829FF",
+      color: "#C48CB3",
       apps: [],
       prompt_modifier: "Playful cursed gatekeeper mode.",
     },
@@ -81,12 +81,27 @@ const INITIAL_TELEMETRY: SystemTelemetry = {
   timestamp: formatTimestamp(),
 };
 
+export interface TelemetryHistory {
+  cpu: number[];
+  ram: number[];
+  gpu: number[];
+  disk: number[];
+}
+
+const INITIAL_HISTORY: TelemetryHistory = {
+  cpu: [14, 19, 16, 22, 18, 25, 20, 17, 21, 18.4],
+  ram: [51, 52, 52, 53, 53, 54, 54, 53, 54, 54.2],
+  gpu: [10, 12, 15, 11, 16, 13, 18, 14, 12, 14.0],
+  disk: [60, 60, 61, 61, 61, 61, 61, 61, 61, 61.5],
+};
+
 function makeLog(level: LogLevel, message: string, timestamp?: string): LogEntry {
   return {
     id: `${Date.now()}-${Math.random().toString(36).slice(2, 7)}`,
     timestamp: timestamp || formatTimestamp(),
     level,
     message,
+    createdAtMs: Date.now(),
   };
 }
 
@@ -104,10 +119,14 @@ export function useJarvisSocket({
   const [settings, setSettings] = useState<JarvisSettings>(DEFAULT_SETTINGS);
   const [tasks, setTasks] = useState<JarvisTask[]>(INITIAL_TASKS);
   const [telemetry, setTelemetry] = useState<SystemTelemetry>(INITIAL_TELEMETRY);
+  const [telemetryHistory, setTelemetryHistory] =
+    useState<TelemetryHistory>(INITIAL_HISTORY);
+  const telemetryRef = useRef<SystemTelemetry>(INITIAL_TELEMETRY);
+  telemetryRef.current = telemetry;
   const [logs, setLogs] = useState<LogEntry[]>(() => [
-    makeLog("SYS", "CAD HUD INITIALIZED // LOCAL FALLBACK TELEMETRY ACTIVE"),
-    makeLog("SYS", `TARGET BRIDGE SOCKET: ${DEFAULT_WS_URL}`),
-    makeLog("JRV", "All instrumentation layers online, Boss. Double-click viewport to pin task callouts."),
+    makeLog("SYS", "HUD INITIALIZED // LOCAL STANDBY TELEMETRY ACTIVE"),
+    makeLog("SYS", `TARGET SOCKET: ${DEFAULT_WS_URL}`),
+    makeLog("JRV", "All instrumentation layers online, Boss."),
   ]);
   const [isSpeaking, setIsSpeaking] = useState(false);
   const [isListening, setIsListening] = useState(false);
@@ -115,16 +134,59 @@ export function useJarvisSocket({
 
   const wsRef = useRef<WebSocket | null>(null);
   const reconnectTimerRef = useRef<number | null>(null);
+  const connectDelayTimerRef = useRef<number | null>(null);
   const speechTimerRef = useRef<number | null>(null);
+  const lastLogRef = useRef<{ message: string; atMs: number }>({
+    message: "",
+    atMs: 0,
+  });
+  const activeModeRef = useRef<JarvisMode>(activeMode);
+  activeModeRef.current = activeMode;
+  const lastModeSwitchAtRef = useRef<number>(0);
   const onModeSyncRef = useRef(onModeSync);
   onModeSyncRef.current = onModeSync;
 
   const appendLog = useCallback(
     (level: LogLevel, message: string, timestamp?: string) => {
-      setLogs((prev) => [...prev.slice(-149), makeLog(level, message, timestamp)]);
+      const cleanMsg = message.trim();
+      if (!cleanMsg) return;
+      const now = Date.now();
+      if (
+        lastLogRef.current.message === cleanMsg &&
+        now - lastLogRef.current.atMs < 1000
+      ) {
+        return;
+      }
+      lastLogRef.current = { message: cleanMsg, atMs: now };
+
+      setLogs((prev) => {
+        const tail = prev[prev.length - 1];
+        if (
+          tail &&
+          tail.message === cleanMsg &&
+          now - (tail.createdAtMs ?? 0) < 1000
+        ) {
+          return prev;
+        }
+        return [...prev.slice(-149), makeLog(level, cleanMsg, timestamp)];
+      });
     },
     []
   );
+
+  const pushTelemetrySample = useCallback((snap: SystemTelemetry) => {
+    setTelemetry(snap);
+    const gpuOrVram =
+      snap.vramUsedGb !== null && snap.vramTotalGb
+        ? (snap.vramUsedGb / snap.vramTotalGb) * 100
+        : (snap.gpuPercent ?? 0);
+    setTelemetryHistory((prev) => ({
+      cpu: [...prev.cpu.slice(-9), snap.cpuPercent],
+      ram: [...prev.ram.slice(-9), snap.ramPercent],
+      gpu: [...prev.gpu.slice(-9), Number(gpuOrVram.toFixed(1))],
+      disk: [...prev.disk.slice(-9), snap.diskPercent],
+    }));
+  }, []);
 
   const pulseSpeechEnvelope = useCallback((durationMs = 1500) => {
     if (speechTimerRef.current) {
@@ -160,8 +222,26 @@ export function useJarvisSocket({
     let disposed = false;
     let attempt = 0;
 
+    const closeExistingSocket = () => {
+      const existing = wsRef.current;
+      if (existing) {
+        existing.onopen = null;
+        existing.onmessage = null;
+        existing.onerror = null;
+        existing.onclose = null;
+        if (
+          existing.readyState === WebSocket.OPEN ||
+          existing.readyState === WebSocket.CONNECTING
+        ) {
+          existing.close();
+        }
+        wsRef.current = null;
+      }
+    };
+
     const connect = () => {
       if (disposed) return;
+      closeExistingSocket();
       setConnectionState("connecting");
 
       try {
@@ -169,32 +249,43 @@ export function useJarvisSocket({
         wsRef.current = ws;
 
         ws.onopen = () => {
-          if (disposed) return;
+          if (disposed || wsRef.current !== ws) {
+            ws.close();
+            return;
+          }
           attempt = 0;
           setConnectionState("connected");
-          appendLog("SYS", "WS BRIDGE CONNECTED // PYTHON CORE LINK ESTABLISHED");
+          appendLog("SYS", "WS BRIDGE CONNECTED");
         };
 
         ws.onmessage = (event) => {
-          if (disposed) return;
+          if (disposed || wsRef.current !== ws) return;
           try {
             const msg = JSON.parse(event.data) as WsInboundMessage;
             switch (msg.type) {
               case "init_state": {
                 if (msg.settings) setSettings(msg.settings);
                 if (msg.tasks) setTasks(msg.tasks);
-                if (msg.telemetry) setTelemetry(msg.telemetry);
-                if (msg.activeMode) onModeSyncRef.current(msg.activeMode);
+                if (msg.telemetry) pushTelemetrySample(msg.telemetry);
+                if (msg.activeMode) {
+                  activeModeRef.current = msg.activeMode;
+                  onModeSyncRef.current(msg.activeMode);
+                }
                 break;
               }
               case "telemetry": {
-                if (msg.telemetry) setTelemetry(msg.telemetry);
+                if (msg.telemetry) pushTelemetrySample(msg.telemetry);
                 break;
               }
               case "mode_changed": {
                 if (msg.activeMode) {
+                  activeModeRef.current = msg.activeMode;
                   onModeSyncRef.current(msg.activeMode);
-                  appendLog("MOD", msg.message || `MODE SHIFT -> ${msg.activeMode.toUpperCase()}`, msg.timestamp);
+                  appendLog(
+                    "MOD",
+                    msg.message || `MODE -> ${msg.activeMode.toUpperCase()}`,
+                    msg.timestamp
+                  );
                 }
                 break;
               }
@@ -247,13 +338,13 @@ export function useJarvisSocket({
         };
 
         ws.onclose = () => {
-          if (disposed) return;
+          if (disposed || wsRef.current !== ws) return;
           wsRef.current = null;
           setConnectionState("disconnected");
           if (attempt === 0) {
             appendLog(
               "SYS",
-              "BRIDGE STANDBY // RUN websocket_bridge.py FOR LIVE PYTHON TELEMETRY"
+              "BRIDGE STANDBY // START websocket_bridge.py FOR LIVE PYTHON LINK"
             );
           }
           attempt += 1;
@@ -265,58 +356,75 @@ export function useJarvisSocket({
       }
     };
 
-    connect();
+    // Defer initial connection past React StrictMode synchronous double-mount
+    connectDelayTimerRef.current = window.setTimeout(connect, 20);
 
     return () => {
       disposed = true;
+      if (connectDelayTimerRef.current) {
+        window.clearTimeout(connectDelayTimerRef.current);
+        connectDelayTimerRef.current = null;
+      }
       if (reconnectTimerRef.current) {
         window.clearTimeout(reconnectTimerRef.current);
+        reconnectTimerRef.current = null;
       }
       if (speechTimerRef.current) {
         window.clearInterval(speechTimerRef.current);
+        speechTimerRef.current = null;
       }
-      wsRef.current?.close();
+      closeExistingSocket();
     };
-  }, [appendLog, pulseSpeechEnvelope]);
+  }, [appendLog, pulseSpeechEnvelope, pushTelemetrySample]);
 
   // Subtle deterministic telemetry simulation when Python WebSocket is disconnected
   useEffect(() => {
     if (connectionState === "connected") return;
     const timer = window.setInterval(() => {
-      setTelemetry((prev) => {
-        const cpuDelta = (Math.random() - 0.5) * 3.2;
-        const cpuPercent = Number(
-          Math.max(6, Math.min(68, prev.cpuPercent + cpuDelta)).toFixed(1)
-        );
-        const gpuBase = activeMode === "Gaming" ? 4.0 : 14.0;
-        const gpuPercent = Number(
-          Math.max(2, Math.min(82, gpuBase + (Math.random() - 0.5) * 4.5)).toFixed(1)
-        );
-        const vramUsedGb =
-          activeMode === "Gaming" && settings.modes.Gaming.unload_vram
-            ? 0.4
-            : 1.2;
-        return {
-          ...prev,
-          cpuPercent,
-          gpuPercent,
-          vramUsedGb,
-          timestamp: formatTimestamp(),
-        };
-      });
+      const prev = telemetryRef.current;
+      const cpuDelta = (Math.random() - 0.5) * 3.2;
+      const cpuPercent = Number(
+        Math.max(6, Math.min(68, prev.cpuPercent + cpuDelta)).toFixed(1)
+      );
+      const gpuBase = activeMode === "Gaming" ? 4.0 : 14.0;
+      const gpuPercent = Number(
+        Math.max(2, Math.min(82, gpuBase + (Math.random() - 0.5) * 4.5)).toFixed(1)
+      );
+      const vramUsedGb =
+        activeMode === "Gaming" && settings.modes.Gaming.unload_vram
+          ? 0.4
+          : 1.2;
+      const nextSnap: SystemTelemetry = {
+        ...prev,
+        cpuPercent,
+        gpuPercent,
+        vramUsedGb,
+        timestamp: formatTimestamp(),
+      };
+      pushTelemetrySample(nextSnap);
     }, 1800);
     return () => window.clearInterval(timer);
-  }, [connectionState, activeMode, settings.modes.Gaming.unload_vram]);
+  }, [connectionState, activeMode, settings.modes.Gaming.unload_vram, pushTelemetrySample]);
 
   const switchMode = useCallback(
     (nextMode: JarvisMode) => {
+      const now = Date.now();
+      if (
+        nextMode === activeModeRef.current ||
+        now - lastModeSwitchAtRef.current < 500
+      ) {
+        return;
+      }
+      lastModeSwitchAtRef.current = now;
+      activeModeRef.current = nextMode;
+
       onModeSync(nextMode);
       setSettings((prev) => ({ ...prev, active_mode: nextMode }));
       if (!sendWs({ type: "set_mode", mode: nextMode })) {
         if (nextMode === "Gaming" && settings.modes.Gaming.unload_vram) {
-          appendLog("MOD", "MODE SHIFT -> GAMING // VRAM UNLOAD FLAG ARMED");
+          appendLog("MOD", "MODE -> GAMING (VRAM UNLOAD ARMED)");
         } else {
-          appendLog("MOD", `MODE SHIFT -> ${nextMode.toUpperCase()}`);
+          appendLog("MOD", `MODE -> ${nextMode.toUpperCase()}`);
         }
       }
     },
@@ -505,6 +613,7 @@ export function useJarvisSocket({
     settings,
     tasks,
     telemetry,
+    telemetryHistory,
     logs,
     isSpeaking,
     isListening,

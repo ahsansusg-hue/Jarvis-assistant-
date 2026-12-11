@@ -43,9 +43,11 @@ const config: Config = {
         ring: "var(--hud-accent)",
         background: "var(--hud-canvas)",
         foreground: "var(--hud-ink)",
+        specular: "var(--hud-specular)",
+        delta: "var(--hud-delta)",
         primary: {
           DEFAULT: "var(--hud-accent)",
-          foreground: "#060911",
+          foreground: "var(--hud-ink-on-accent)",
         },
         secondary: {
           DEFAULT: "var(--hud-surface-elevated)",
@@ -57,11 +59,11 @@ const config: Config = {
         },
         accent: {
           DEFAULT: "var(--hud-accent)",
-          foreground: "#060911",
+          foreground: "var(--hud-ink-on-accent)",
         },
         destructive: {
           DEFAULT: "var(--hud-status-crit)",
-          foreground: "#060911",
+          foreground: "#FAFAFA",
         },
         status: {
           ok: "var(--hud-status-ok)",

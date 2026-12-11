@@ -8,7 +8,7 @@ export const Card = React.forwardRef<
   <div
     ref={ref}
     className={cn(
-      "hud-theme-transition rounded-none border border-struct bg-panel-recessed text-foreground",
+      "hud-theme-transition rounded-none border border-struct bg-panel text-foreground",
       className
     )}
     {...props}
@@ -23,7 +23,7 @@ export const CardHeader = React.forwardRef<
   <div
     ref={ref}
     className={cn(
-      "flex flex-col gap-1 border-b border-struct bg-panel px-3 py-2",
+      "flex flex-col gap-1 border-b border-struct bg-panel-recessed px-3 py-2",
       className
     )}
     {...props}

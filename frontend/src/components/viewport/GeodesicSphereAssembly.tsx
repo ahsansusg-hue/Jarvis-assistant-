@@ -1,9 +1,10 @@
 import React, { useEffect, useMemo, useRef } from "react";
 import { useFrame } from "@react-three/fiber";
 import * as THREE from "three";
+import type { ModePalette } from "@/types/jarvis";
 
 interface GeodesicSphereAssemblyProps {
-  accentColor: string;
+  palette: ModePalette;
   isSpeaking: boolean;
   audioAmplitude: number;
   exploded: boolean;
@@ -72,7 +73,7 @@ function buildCirclePositions(
 }
 
 export const GeodesicSphereAssembly: React.FC<GeodesicSphereAssemblyProps> = ({
-  accentColor,
+  palette,
   isSpeaking,
   audioAmplitude,
   exploded,
@@ -89,15 +90,36 @@ export const GeodesicSphereAssembly: React.FC<GeodesicSphereAssemblyProps> = ({
 
   const chordMatRef = useRef<THREE.LineBasicMaterial>(null);
   const meridianMatRef = useRef<THREE.LineBasicMaterial>(null);
+  const bandUpperMatRef = useRef<THREE.LineBasicMaterial>(null);
+  const bandLowerMatRef = useRef<THREE.LineBasicMaterial>(null);
+  const gimbalAMatRef = useRef<THREE.MeshStandardMaterial>(null);
+  const gimbalBMatRef = useRef<THREE.MeshStandardMaterial>(null);
   const baseNodeMatRef = useRef<THREE.MeshBasicMaterial>(null);
   const activeNodeMatRef = useRef<THREE.MeshBasicMaterial>(null);
   const coreRingMatRef = useRef<THREE.MeshStandardMaterial>(null);
   const coreKernelMatRef = useRef<THREE.MeshStandardMaterial>(null);
   const vectorMatRef = useRef<THREE.LineBasicMaterial>(null);
 
-  const targetColor = useMemo(() => new THREE.Color(accentColor), [accentColor]);
-  const liveColor = useMemo(() => new THREE.Color(accentColor), []);
-  const dimColor = useMemo(() => new THREE.Color("#0A101D"), []);
+  // Target multi-stop colors
+  const targetShadow = useMemo(
+    () => new THREE.Color(palette.shadowDeep),
+    [palette.shadowDeep]
+  );
+  const targetMid = useMemo(() => new THREE.Color(palette.mid), [palette.mid]);
+  const targetAccent = useMemo(
+    () => new THREE.Color(palette.accent),
+    [palette.accent]
+  );
+  const targetSpecular = useMemo(
+    () => new THREE.Color(palette.specular),
+    [palette.specular]
+  );
+
+  // Live interpolated colors (mutated in useFrame with zero React re-renders)
+  const liveShadow = useMemo(() => new THREE.Color(palette.shadowDeep), []);
+  const liveMid = useMemo(() => new THREE.Color(palette.mid), []);
+  const liveAccent = useMemo(() => new THREE.Color(palette.accent), []);
+  const liveSpecular = useMemo(() => new THREE.Color(palette.specular), []);
   const scratchColor = useMemo(() => new THREE.Color(), []);
   const dummy = useMemo(() => new THREE.Object3D(), []);
   const explodeProgress = useRef(0);
@@ -118,7 +140,6 @@ export const GeodesicSphereAssembly: React.FC<GeodesicSphereAssemblyProps> = ({
   } = useMemo(() => {
     const pts = buildFibonacciPoints(GEODESIC_NODE_COUNT, SPHERE_RADIUS);
 
-    // Collect isotropic candidate edges and slice exact GEODESIC_EDGE_COUNT (3182)
     const maxCandidateDistSq = (SPHERE_RADIUS * 0.24) ** 2;
     const candidates: Array<{ distSq: number; i: number; j: number }> = [];
     for (let i = 0; i < pts.length; i++) {
@@ -172,7 +193,6 @@ export const GeodesicSphereAssembly: React.FC<GeodesicSphereAssemblyProps> = ({
     const mGeo = new THREE.BufferGeometry();
     mGeo.setAttribute("position", new THREE.BufferAttribute(mergedMeridians, 3));
 
-    // Inner precision polyhedral wireframe cage
     const outerIco = new THREE.IcosahedronGeometry(SPHERE_RADIUS * 0.62, 1);
     const outerIcoEdges = new THREE.EdgesGeometry(outerIco);
     outerIco.dispose();
@@ -181,14 +201,12 @@ export const GeodesicSphereAssembly: React.FC<GeodesicSphereAssemblyProps> = ({
     const innerOctEdges = new THREE.EdgesGeometry(innerOct);
     innerOct.dispose();
 
-    // Evenly strided active telemetry nodes
     const stride = Math.floor(GEODESIC_NODE_COUNT / ACTIVE_NODE_COUNT);
     const activeIdx = Array.from(
       { length: ACTIVE_NODE_COUNT },
       (_, idx) => (idx * stride + 7) % GEODESIC_NODE_COUNT
     );
 
-    // Radial telemetry vectors from inner core hub to active surface nodes
     const vecPositions = new Float32Array(TELEMETRY_VECTOR_COUNT * 6);
     for (let k = 0; k < TELEMETRY_VECTOR_COUNT; k++) {
       const target = pts[activeIdx[(k * 3) % activeIdx.length]];
@@ -227,7 +245,6 @@ export const GeodesicSphereAssembly: React.FC<GeodesicSphereAssemblyProps> = ({
     };
   }, []);
 
-  // Populate static base 1280 node instances once on mount
   useEffect(() => {
     if (!baseNodesRef.current) return;
     for (let i = 0; i < points.length; i++) {
@@ -267,7 +284,12 @@ export const GeodesicSphereAssembly: React.FC<GeodesicSphereAssemblyProps> = ({
   useFrame((state, delta) => {
     const dt = Math.min(0.05, delta);
     const t = state.clock.elapsedTime;
-    liveColor.lerp(targetColor, 1 - Math.exp(-10 * dt));
+    const rate = 1 - Math.exp(-9 * dt);
+
+    liveShadow.lerp(targetShadow, rate);
+    liveMid.lerp(targetMid, rate);
+    liveAccent.lerp(targetAccent, rate);
+    liveSpecular.lerp(targetSpecular, rate);
 
     const targetPulse = isSpeaking
       ? Math.max(0.24, audioAmplitude)
@@ -309,42 +331,55 @@ export const GeodesicSphereAssembly: React.FC<GeodesicSphereAssemblyProps> = ({
       lowerBandRef.current.position.y = -offset;
     }
 
-    // Keep structural chords muted (< 1.0 luminance) so they never bloom
+    // Structural mesh stays grounded in shadow -> mid tonal stops (no bloom washout)
     if (chordMatRef.current) {
-      scratchColor.copy(dimColor).lerp(liveColor, 0.28);
+      scratchColor.copy(liveShadow).lerp(liveMid, 0.58);
       chordMatRef.current.color.copy(scratchColor);
     }
     if (meridianMatRef.current) {
-      scratchColor.copy(dimColor).lerp(liveColor, 0.48);
+      scratchColor.copy(liveMid).lerp(liveAccent, 0.35);
       meridianMatRef.current.color.copy(scratchColor);
     }
+    if (bandUpperMatRef.current) bandUpperMatRef.current.color.copy(liveMid);
+    if (bandLowerMatRef.current) bandLowerMatRef.current.color.copy(liveMid);
+    if (gimbalAMatRef.current) {
+      scratchColor.copy(liveShadow).lerp(liveMid, 0.65);
+      gimbalAMatRef.current.color.copy(scratchColor);
+    }
+    if (gimbalBMatRef.current) {
+      scratchColor.copy(liveShadow).lerp(liveMid, 0.42);
+      gimbalBMatRef.current.color.copy(scratchColor);
+    }
     if (baseNodeMatRef.current) {
-      scratchColor.copy(dimColor).lerp(liveColor, 0.56);
+      scratchColor.copy(liveMid).lerp(liveAccent, 0.45);
       baseNodeMatRef.current.color.copy(scratchColor);
     }
 
-    // Selective HDR emissive glow (> 1.08 bloom threshold)
-    const energyGain = 2.1 + pulseSmooth.current * 1.4;
+    // Selective HDR emissive glow (> 1.08 threshold) using accent & specular stops
+    const energyGain = 2.0 + pulseSmooth.current * 1.35;
     if (activeNodeMatRef.current) {
-      activeNodeMatRef.current.color.copy(liveColor).multiplyScalar(energyGain);
+      scratchColor.copy(liveAccent).lerp(liveSpecular, 0.45);
+      activeNodeMatRef.current.color
+        .copy(scratchColor)
+        .multiplyScalar(energyGain);
     }
     if (vectorMatRef.current) {
       vectorMatRef.current.color
-        .copy(liveColor)
-        .multiplyScalar(1.35 + pulseSmooth.current * 0.9);
+        .copy(liveAccent)
+        .multiplyScalar(1.35 + pulseSmooth.current * 0.85);
     }
     if (coreRingMatRef.current) {
-      coreRingMatRef.current.color.copy(liveColor);
-      coreRingMatRef.current.emissive.copy(liveColor);
-      coreRingMatRef.current.emissiveIntensity = 2.2 + pulseSmooth.current * 1.3;
+      coreRingMatRef.current.color.copy(liveAccent);
+      coreRingMatRef.current.emissive.copy(liveAccent);
+      coreRingMatRef.current.emissiveIntensity = 2.1 + pulseSmooth.current * 1.2;
     }
     if (coreKernelMatRef.current) {
-      coreKernelMatRef.current.color.copy(liveColor);
-      coreKernelMatRef.current.emissive.copy(liveColor);
-      coreKernelMatRef.current.emissiveIntensity = 2.6 + pulseSmooth.current * 1.5;
+      coreKernelMatRef.current.color.copy(liveSpecular);
+      coreKernelMatRef.current.emissive.copy(liveSpecular);
+      coreKernelMatRef.current.emissiveIntensity =
+        2.5 + pulseSmooth.current * 1.4;
     }
 
-    // Animate 48 selective emissive telemetry nodes without React re-renders
     if (activeNodesRef.current) {
       const shellExpand = 1 + explodeProgress.current * 0.12;
       for (let k = 0; k < activeIndices.length; k++) {
@@ -365,26 +400,36 @@ export const GeodesicSphereAssembly: React.FC<GeodesicSphereAssemblyProps> = ({
 
   return (
     <group ref={rootRef}>
-      {/* 3182 precision 1px geodesic chords (non-blooming) */}
+      {/* 3182 precision 1px geodesic chords */}
       <lineSegments geometry={chordGeometry}>
-        <lineBasicMaterial ref={chordMatRef} color={accentColor} />
+        <lineBasicMaterial ref={chordMatRef} color={palette.mid} />
       </lineSegments>
 
       {/* Latitude / Equator / Meridian datum rings */}
       <lineSegments geometry={equatorGeo}>
-        <lineBasicMaterial ref={meridianMatRef} color={accentColor} />
+        <lineBasicMaterial ref={meridianMatRef} color={palette.mid} />
       </lineSegments>
       <lineSegments ref={upperBandRef} geometry={upperLatGeo}>
-        <lineBasicMaterial color={accentColor} transparent opacity={0.42} />
+        <lineBasicMaterial
+          ref={bandUpperMatRef}
+          color={palette.mid}
+          transparent
+          opacity={0.48}
+        />
       </lineSegments>
       <lineSegments ref={lowerBandRef} geometry={lowerLatGeo}>
-        <lineBasicMaterial color={accentColor} transparent opacity={0.42} />
+        <lineBasicMaterial
+          ref={bandLowerMatRef}
+          color={palette.mid}
+          transparent
+          opacity={0.48}
+        />
       </lineSegments>
       <lineSegments geometry={meridianGeo}>
-        <lineBasicMaterial color={accentColor} transparent opacity={0.26} />
+        <lineBasicMaterial color={palette.mid} transparent opacity={0.28} />
       </lineSegments>
       <lineSegments geometry={axisStrutGeo}>
-        <lineBasicMaterial color={accentColor} transparent opacity={0.22} />
+        <lineBasicMaterial color={palette.mid} transparent opacity={0.22} />
       </lineSegments>
 
       {/* Concentric mechanical CAD gimbal rings */}
@@ -392,9 +437,10 @@ export const GeodesicSphereAssembly: React.FC<GeodesicSphereAssemblyProps> = ({
         <mesh rotation={[Math.PI / 2, 0, 0]}>
           <torusGeometry args={[SPHERE_RADIUS * 1.15, 0.012, 8, 96]} />
           <meshStandardMaterial
-            color="#263447"
-            metalness={0.8}
-            roughness={0.32}
+            ref={gimbalAMatRef}
+            color={palette.mid}
+            metalness={0.82}
+            roughness={0.3}
           />
         </mesh>
       </group>
@@ -402,28 +448,29 @@ export const GeodesicSphereAssembly: React.FC<GeodesicSphereAssemblyProps> = ({
         <mesh rotation={[0, Math.PI / 2, 0]}>
           <torusGeometry args={[SPHERE_RADIUS * 1.21, 0.009, 8, 96]} />
           <meshStandardMaterial
-            color="#1A2433"
-            metalness={0.8}
-            roughness={0.36}
+            ref={gimbalBMatRef}
+            color={palette.shadowDeep}
+            metalness={0.82}
+            roughness={0.35}
           />
         </mesh>
       </group>
 
-      {/* Inner counter-rotating polyhedral wireframe & selective emissive core rings */}
+      {/* Inner counter-rotating polyhedral wireframe & selective emissive core */}
       <group ref={innerCageRef}>
         <lineSegments geometry={innerEdgeGeo}>
-          <lineBasicMaterial color={accentColor} transparent opacity={0.38} />
+          <lineBasicMaterial color={palette.mid} transparent opacity={0.42} />
         </lineSegments>
         <lineSegments geometry={innerCoreGeo}>
-          <lineBasicMaterial color={accentColor} transparent opacity={0.55} />
+          <lineBasicMaterial color={palette.accent} transparent opacity={0.55} />
         </lineSegments>
         <mesh rotation={[Math.PI / 2, 0, 0]}>
           <torusGeometry args={[SPHERE_RADIUS * 0.36, 0.016, 10, 64]} />
           <meshStandardMaterial
             ref={coreRingMatRef}
-            color={accentColor}
-            emissive={accentColor}
-            emissiveIntensity={2.4}
+            color={palette.accent}
+            emissive={palette.accent}
+            emissiveIntensity={2.2}
             toneMapped={false}
           />
         </mesh>
@@ -431,9 +478,9 @@ export const GeodesicSphereAssembly: React.FC<GeodesicSphereAssemblyProps> = ({
           <octahedronGeometry args={[SPHERE_RADIUS * 0.14, 0]} />
           <meshStandardMaterial
             ref={coreKernelMatRef}
-            color={accentColor}
-            emissive={accentColor}
-            emissiveIntensity={2.8}
+            color={palette.specular}
+            emissive={palette.specular}
+            emissiveIntensity={2.6}
             toneMapped={false}
           />
         </mesh>
@@ -443,18 +490,18 @@ export const GeodesicSphereAssembly: React.FC<GeodesicSphereAssemblyProps> = ({
       <lineSegments geometry={vectorGeo}>
         <lineBasicMaterial
           ref={vectorMatRef}
-          color={accentColor}
+          color={palette.accent}
           toneMapped={false}
         />
       </lineSegments>
 
-      {/* 1280 geodesic lattice nodes (crisp structural points, non-blooming) */}
+      {/* 1280 geodesic lattice nodes */}
       <instancedMesh
         ref={baseNodesRef}
         args={[undefined, undefined, GEODESIC_NODE_COUNT]}
       >
         <octahedronGeometry args={[0.011, 0]} />
-        <meshBasicMaterial ref={baseNodeMatRef} color={accentColor} />
+        <meshBasicMaterial ref={baseNodeMatRef} color={palette.mid} />
       </instancedMesh>
 
       {/* 48 active telemetry nodes (selective HDR bloom) */}
@@ -465,7 +512,7 @@ export const GeodesicSphereAssembly: React.FC<GeodesicSphereAssemblyProps> = ({
         <octahedronGeometry args={[0.022, 0]} />
         <meshBasicMaterial
           ref={activeNodeMatRef}
-          color={accentColor}
+          color={palette.specular}
           toneMapped={false}
         />
       </instancedMesh>

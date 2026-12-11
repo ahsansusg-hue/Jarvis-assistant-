@@ -61,15 +61,23 @@ export interface LogEntry {
   timestamp: string;
   level: LogLevel;
   message: string;
+  createdAtMs?: number;
 }
 
 export interface ModePalette {
   mode: JarvisMode;
   label: string;
   code: string;
+  themeTitle: string;
+  shadowDeep: string;
+  ambient: string;
+  mid: string;
+  midAlt: string;
   accent: string;
   accentRgb: string;
-  bright: string;
+  accentInk: string;
+  specular: string;
+  delta: string;
   hairline: string;
   hairlineDim: string;
   surface: string;

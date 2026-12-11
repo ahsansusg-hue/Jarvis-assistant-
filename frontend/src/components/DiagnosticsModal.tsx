@@ -28,6 +28,7 @@ import {
 import { Progress } from "@/components/ui/progress";
 import { Switch } from "@/components/ui/switch";
 import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs";
+import { useModeColor } from "@/context/ModeContext";
 import type { JarvisSettings, SystemTelemetry } from "@/types/jarvis";
 
 interface DiagnosticsModalProps {
@@ -51,6 +52,7 @@ export const DiagnosticsModal: React.FC<DiagnosticsModalProps> = ({
   onSaveSettings,
   onUnloadVram,
 }) => {
+  const { palette } = useModeColor();
   const [draft, setDraft] = useState<JarvisSettings>(settings);
   const [newAppInput, setNewAppInput] = useState("");
 
@@ -105,15 +107,23 @@ export const DiagnosticsModal: React.FC<DiagnosticsModalProps> = ({
       ? (telemetry.vramUsedGb / telemetry.vramTotalGb) * 100
       : telemetry.gpuPercent ?? 0;
 
+  const swatches = [
+    { name: "SHADOW", hex: palette.shadowDeep },
+    { name: "AMBIENT", hex: palette.ambient },
+    { name: "MID-TONE", hex: palette.mid },
+    { name: "EMISSIVE", hex: palette.accent },
+    { name: "SPECULAR", hex: palette.specular },
+  ];
+
   return (
     <Dialog open={open} onOpenChange={onOpenChange}>
-      <DialogContent className="max-h-[88vh] overflow-y-auto">
-        <DialogHeader>
+      <DialogContent className="max-h-[88vh] overflow-y-auto bg-canvas">
+        <DialogHeader className="bg-panel">
           <DialogTitle>
             SYSTEM DIAGNOSTICS &amp; MODE CONFIGURATION
           </DialogTitle>
           <DialogDescription>
-            LIVE HARDWARE TELEMETRY // JARVIS_SETTINGS.JSON SYNC
+            ACTIVE PALETTE: {palette.themeTitle} // JARVIS_SETTINGS.JSON SYNC
           </DialogDescription>
         </DialogHeader>
 
@@ -129,6 +139,30 @@ export const DiagnosticsModal: React.FC<DiagnosticsModalProps> = ({
             </Badge>
           </div>
 
+          {/* Active Multi-Stop Swatch Telemetry Strip */}
+          <div className="grid grid-cols-5 border-b border-struct bg-panel-recessed">
+            {swatches.map((sw) => (
+              <div
+                key={sw.name}
+                className="flex items-center gap-2 border-r border-struct px-3 py-1.5 last:border-r-0"
+              >
+                <span
+                  className="hud-theme-transition size-3 shrink-0 border border-struct"
+                  style={{ backgroundColor: sw.hex }}
+                  aria-hidden="true"
+                />
+                <div className="flex min-w-0 flex-col">
+                  <span className="truncate text-[8px] uppercase tracking-[0.12em] text-[var(--hud-ink-muted)]">
+                    {sw.name}
+                  </span>
+                  <span className="truncate text-[9px] text-foreground tabular-nums">
+                    {sw.hex}
+                  </span>
+                </div>
+              </div>
+            ))}
+          </div>
+
           {/* Tab 1: Live Hardware Diagnostics */}
           <TabsContent value="diagnostics" className="flex flex-col gap-3 p-5">
             <div className="grid grid-cols-1 gap-2.5 sm:grid-cols-2">
@@ -137,8 +171,13 @@ export const DiagnosticsModal: React.FC<DiagnosticsModalProps> = ({
                   <CardTitle>PROCESSOR / CPU</CardTitle>
                 </CardHeader>
                 <CardContent className="flex flex-col gap-2 p-3">
-                  <div className="text-[16px] font-semibold text-foreground tabular-nums">
-                    {telemetry.cpuPercent.toFixed(1)}% LOAD
+                  <div className="flex items-baseline gap-1.5 tabular-nums">
+                    <span className="text-[22px] font-semibold leading-none text-foreground">
+                      {telemetry.cpuPercent.toFixed(1)}
+                    </span>
+                    <span className="text-[10px] uppercase text-[var(--hud-ink-muted)]">
+                      % LOAD
+                    </span>
                   </div>
                   <Progress value={telemetry.cpuPercent} />
                   <div className="text-[10px] text-[var(--hud-ink-muted)] tabular-nums">
@@ -152,8 +191,13 @@ export const DiagnosticsModal: React.FC<DiagnosticsModalProps> = ({
                   <CardTitle>SYSTEM MEMORY / RAM</CardTitle>
                 </CardHeader>
                 <CardContent className="flex flex-col gap-2 p-3">
-                  <div className="text-[16px] font-semibold text-foreground tabular-nums">
-                    {telemetry.ramUsedGb.toFixed(2)} / {telemetry.ramTotalGb.toFixed(1)} GB
+                  <div className="flex items-baseline gap-1.5 tabular-nums">
+                    <span className="text-[22px] font-semibold leading-none text-foreground">
+                      {telemetry.ramUsedGb.toFixed(2)}
+                    </span>
+                    <span className="text-[10px] uppercase text-[var(--hud-ink-muted)]">
+                      / {telemetry.ramTotalGb.toFixed(1)} GB
+                    </span>
                   </div>
                   <Progress value={telemetry.ramPercent} />
                   <div className="text-[10px] text-[var(--hud-ink-muted)] tabular-nums">
@@ -176,10 +220,15 @@ export const DiagnosticsModal: React.FC<DiagnosticsModalProps> = ({
                   </Button>
                 </CardHeader>
                 <CardContent className="flex flex-col gap-2 p-3">
-                  <div className="text-[16px] font-semibold text-primary tabular-nums">
-                    {telemetry.gpuPercent !== null
-                      ? `${telemetry.gpuPercent.toFixed(0)}% UTIL`
-                      : "UNAVAILABLE"}
+                  <div className="flex items-baseline gap-1.5 tabular-nums">
+                    <span className="text-[22px] font-semibold leading-none text-primary">
+                      {telemetry.gpuPercent !== null
+                        ? telemetry.gpuPercent.toFixed(0)
+                        : "--"}
+                    </span>
+                    <span className="text-[10px] uppercase text-[var(--hud-ink-muted)]">
+                      % UTIL
+                    </span>
                   </div>
                   <Progress value={vramPct} />
                   <div className="text-[10px] text-[var(--hud-ink-muted)] tabular-nums">
@@ -196,8 +245,13 @@ export const DiagnosticsModal: React.FC<DiagnosticsModalProps> = ({
                   <CardTitle>STORAGE &amp; POWER</CardTitle>
                 </CardHeader>
                 <CardContent className="flex flex-col gap-2 p-3">
-                  <div className="text-[16px] font-semibold text-foreground tabular-nums">
-                    {telemetry.diskUsedGb.toFixed(0)} / {telemetry.diskTotalGb.toFixed(0)} GB
+                  <div className="flex items-baseline gap-1.5 tabular-nums">
+                    <span className="text-[22px] font-semibold leading-none text-foreground">
+                      {telemetry.diskUsedGb.toFixed(0)}
+                    </span>
+                    <span className="text-[10px] uppercase text-[var(--hud-ink-muted)]">
+                      / {telemetry.diskTotalGb.toFixed(0)} GB
+                    </span>
                   </div>
                   <Progress value={telemetry.diskPercent} />
                   <div className="text-[10px] text-[var(--hud-ink-muted)] tabular-nums">
@@ -243,7 +297,7 @@ export const DiagnosticsModal: React.FC<DiagnosticsModalProps> = ({
             </Card>
           </TabsContent>
 
-          {/* Tab 2: Mode-Specific Configuration using FieldGroup / FieldSet / Field */}
+          {/* Tab 2: Mode-Specific Configuration */}
           <TabsContent value="modes" className="p-5">
             <FieldGroup>
               <FieldSet>
@@ -299,8 +353,8 @@ export const DiagnosticsModal: React.FC<DiagnosticsModalProps> = ({
               </FieldSet>
 
               <FieldSet>
-                <FieldLegend className="text-[#FF7A00]">
-                  GAMING MODE // #FF7A00
+                <FieldLegend className="text-[#FDA481]">
+                  GAMING MODE // CRIMSON EMBER (#B4182D)
                 </FieldLegend>
                 <Field orientation="horizontal">
                   <div>
@@ -354,8 +408,8 @@ export const DiagnosticsModal: React.FC<DiagnosticsModalProps> = ({
               </FieldSet>
 
               <FieldSet>
-                <FieldLegend className="text-[#00FF9D]">
-                  PRODUCTIVITY MODE // #00FF9D
+                <FieldLegend className="text-[#FAFAFA]">
+                  PRODUCTIVITY MODE // EDITORIAL MONO (#E4E4E7)
                 </FieldLegend>
                 <Field>
                   <FieldLabel>AUTO-LAUNCH APPLICATION LIST</FieldLabel>
@@ -406,8 +460,8 @@ export const DiagnosticsModal: React.FC<DiagnosticsModalProps> = ({
               </FieldSet>
 
               <FieldSet>
-                <FieldLegend className="text-[#B829FF]">
-                  BATLA MODE // #B829FF
+                <FieldLegend className="text-[#C48CB3]">
+                  BATLA MODE // DUSK ORCHID (#C48CB3)
                 </FieldLegend>
                 <Field>
                   <FieldLabel htmlFor="cfg-batla-quote">

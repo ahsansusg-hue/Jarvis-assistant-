@@ -14,6 +14,8 @@ class JarvisModeEngine:
         self.config = config
         self.system = system
         self.brain = brain
+        self._mode_lock = threading.Lock()
+        self._last_mode_switch_ts = 0.0
 
     def address(self):
         return (self.config.settings.get("address_as") or "Boss").strip()
@@ -58,7 +60,7 @@ class JarvisModeEngine:
 
         threading.Thread(target=_worker, daemon=True).start()
 
-    def activate_mode(self, mode_name):
+    def activate_mode(self, mode_name, force=False):
         modes = self.config.settings.get("modes", {})
         matched = None
         for key in modes:
@@ -69,8 +71,20 @@ class JarvisModeEngine:
         if not matched:
             return f"Mode '{mode_name}' isn't registered, {self.address()}."
 
-        self.config.settings["active_mode"] = matched
-        self.config.save_settings()
+        with self._mode_lock:
+            prev_mode = self.config.settings.get("active_mode")
+            now = time.monotonic()
+
+            if not force and prev_mode == matched:
+                return f"{matched} Mode already active."
+
+            if not force and (now - self._last_mode_switch_ts) < 1.5:
+                return f"{matched} Mode switch ignored (cooldown active)."
+
+            self._last_mode_switch_ts = now
+            self.config.settings["active_mode"] = matched
+            self.config.save_settings()
+
         mode_cfg = modes[matched]
 
         self.play_fx("arc_assemble" if matched == "Developer" else "mode_switch")

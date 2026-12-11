@@ -4,23 +4,34 @@
 
 :root {
   --radius: 0px;
-  --hud-canvas: #060911;
-  --hud-surface: #080d18;
-  --hud-surface-recessed: #05080f;
-  --hud-surface-elevated: #0c1220;
-  --hud-border-struct: #1c2536;
-  --hud-accent: #00e5ff;
-  --hud-accent-rgb: 0, 229, 255;
-  --hud-bright: #5cecff;
-  --hud-hairline: #134a5d;
-  --hud-hairline-dim: #101b2a;
-  --hud-ink: #e2e8f0;
-  --hud-ink-secondary: #8a99ae;
-  --hud-ink-muted: #526277;
-  --hud-ink-on-accent: #060911;
-  --hud-status-ok: #00e096;
-  --hud-status-warn: #f59e0b;
-  --hud-status-crit: #ef4444;
+  --hud-canvas: #0a0a0b;
+  --hud-surface: #111113;
+  --hud-surface-recessed: #0d0d0f;
+  --hud-surface-elevated: #18181b;
+  --hud-border-struct: #222225;
+
+  /* Multi-stop active mode variables (defaults to Normal: Glacial Cyan) */
+  --hud-mode-shadow: #011c40;
+  --hud-mode-ambient: #023859;
+  --hud-mode-mid: #26658c;
+  --hud-mode-mid-alt: #26658c;
+  --hud-accent: #54acbf;
+  --hud-accent-rgb: 84, 172, 191;
+  --hud-ink-on-accent: #0a0a0b;
+  --hud-specular: #a7ebf2;
+  --hud-delta: #22c55e;
+  --hud-hairline: #243f52;
+  --hud-hairline-dim: #0d1a24;
+
+  /* Editorial monochrome ink hierarchy */
+  --hud-ink: #fafafa;
+  --hud-ink-secondary: #a1a1aa;
+  --hud-ink-muted: #71717a;
+
+  /* Semantic telemetry status */
+  --hud-status-ok: #22c55e;
+  --hud-status-warn: #fda481;
+  --hud-status-crit: #b4182d;
 }
 
 @layer base {
@@ -48,21 +59,21 @@
   }
 }
 
-/* Smooth 200ms reactive mode color interpolation across HUD surfaces */
+/* Smooth 220ms tonal interpolation across HUD surfaces */
 .hud-theme-transition {
   transition-property: color, background-color, border-color, stroke, fill;
-  transition-duration: 200ms;
+  transition-duration: 220ms;
   transition-timing-function: cubic-bezier(0.22, 1, 0.36, 1);
 }
 
-/* Precision CAD drafting grid (matte obsidian + ultra-fine neutral slate pitch) */
+/* Editorial monochrome CAD drafting grid */
 .cad-grid-bg {
-  background-color: #060911;
+  background-color: #0a0a0b;
   background-image:
-    linear-gradient(to right, rgba(138, 153, 174, 0.045) 1px, transparent 1px),
-    linear-gradient(to bottom, rgba(138, 153, 174, 0.045) 1px, transparent 1px),
-    linear-gradient(to right, rgba(var(--hud-accent-rgb), 0.03) 1px, transparent 1px),
-    linear-gradient(to bottom, rgba(var(--hud-accent-rgb), 0.03) 1px, transparent 1px);
+    linear-gradient(to right, rgba(161, 161, 170, 0.04) 1px, transparent 1px),
+    linear-gradient(to bottom, rgba(161, 161, 170, 0.04) 1px, transparent 1px),
+    linear-gradient(to right, rgba(var(--hud-accent-rgb), 0.035) 1px, transparent 1px),
+    linear-gradient(to bottom, rgba(var(--hud-accent-rgb), 0.035) 1px, transparent 1px);
   background-size: 32px 32px, 32px 32px, 160px 160px, 160px 160px;
 }
 

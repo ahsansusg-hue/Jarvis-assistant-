@@ -18,6 +18,7 @@ import type {
   ConnectionState,
   CoreGeometry,
   JarvisTask,
+  ModePalette,
   StackState,
 } from "@/types/jarvis";
 
@@ -126,37 +127,95 @@ const CalloutProjector: React.FC<CalloutProjectorProps> = ({
   return null;
 };
 
-const ModeReactiveRigLights: React.FC<{ accentColor: string }> = ({
-  accentColor,
+const ModeReactiveRigLights: React.FC<{ palette: ModePalette }> = ({
+  palette,
 }) => {
+  const bgRef = useRef<THREE.Color>(null);
+  const ambientLightRef = useRef<THREE.AmbientLight>(null);
+  const keyLightRef = useRef<THREE.DirectionalLight>(null);
   const rimLightRef = useRef<THREE.DirectionalLight>(null);
   const coreLightRef = useRef<THREE.PointLight>(null);
-  const targetColor = useMemo(() => new THREE.Color(accentColor), [accentColor]);
-  const liveColor = useMemo(() => new THREE.Color(accentColor), []);
+
+  const canvasBase = useMemo(() => new THREE.Color("#0A0A0B"), []);
+  const neutralFill = useMemo(() => new THREE.Color("#A1A1AA"), []);
+
+  const targetShadow = useMemo(
+    () => new THREE.Color(palette.shadowDeep),
+    [palette.shadowDeep]
+  );
+  const targetAmbient = useMemo(
+    () => new THREE.Color(palette.ambient),
+    [palette.ambient]
+  );
+  const targetMid = useMemo(() => new THREE.Color(palette.mid), [palette.mid]);
+  const targetAccent = useMemo(
+    () => new THREE.Color(palette.accent),
+    [palette.accent]
+  );
+  const targetSpecular = useMemo(
+    () => new THREE.Color(palette.specular),
+    [palette.specular]
+  );
+
+  const liveShadow = useMemo(() => new THREE.Color(palette.shadowDeep), []);
+  const liveAmbient = useMemo(() => new THREE.Color(palette.ambient), []);
+  const liveMid = useMemo(() => new THREE.Color(palette.mid), []);
+  const liveAccent = useMemo(() => new THREE.Color(palette.accent), []);
+  const liveSpecular = useMemo(() => new THREE.Color(palette.specular), []);
+  const scratch = useMemo(() => new THREE.Color(), []);
 
   useFrame((_, delta) => {
     const dt = Math.min(0.05, delta);
-    liveColor.lerp(targetColor, 1 - Math.exp(-10 * dt));
-    if (rimLightRef.current) rimLightRef.current.color.copy(liveColor);
-    if (coreLightRef.current) coreLightRef.current.color.copy(liveColor);
+    const rate = 1 - Math.exp(-9 * dt);
+
+    liveShadow.lerp(targetShadow, rate);
+    liveAmbient.lerp(targetAmbient, rate);
+    liveMid.lerp(targetMid, rate);
+    liveAccent.lerp(targetAccent, rate);
+    liveSpecular.lerp(targetSpecular, rate);
+
+    if (bgRef.current) {
+      bgRef.current.copy(canvasBase).lerp(liveShadow, 0.25);
+    }
+    if (ambientLightRef.current) {
+      scratch.copy(neutralFill).lerp(liveAmbient, 0.45);
+      ambientLightRef.current.color.copy(scratch);
+    }
+    if (keyLightRef.current) {
+      scratch.copy(neutralFill).lerp(liveSpecular, 0.5);
+      keyLightRef.current.color.copy(scratch);
+    }
+    if (rimLightRef.current) {
+      scratch.copy(liveMid).lerp(liveAccent, 0.45);
+      rimLightRef.current.color.copy(scratch);
+    }
+    if (coreLightRef.current) {
+      coreLightRef.current.color.copy(liveAccent);
+    }
   });
 
   return (
     <>
-      <ambientLight intensity={0.55} color="#B8C7D9" />
-      <directionalLight position={[4, 6, 5]} intensity={1.35} color="#E6F0FA" />
+      <color ref={bgRef} attach="background" args={["#0A0A0B"]} />
+      <ambientLight ref={ambientLightRef} intensity={0.62} color="#A1A1AA" />
+      <directionalLight
+        ref={keyLightRef}
+        position={[4, 6, 5]}
+        intensity={1.35}
+        color={palette.specular}
+      />
       <directionalLight
         ref={rimLightRef}
         position={[-4, -3, -3]}
-        intensity={0.75}
-        color={accentColor}
+        intensity={0.85}
+        color={palette.mid}
       />
       <pointLight
         ref={coreLightRef}
         position={[0, 0, 0]}
-        intensity={1.1}
-        distance={4.5}
-        color={accentColor}
+        intensity={1.15}
+        distance={4.8}
+        color={palette.accent}
       />
     </>
   );
@@ -221,21 +280,21 @@ export const CadCoreViewport: React.FC<CadCoreViewportProps> = ({
     >
       {showBrackets && <CornerBrackets armSize={16} inset={8} />}
 
-      {/* Top-Left & Top-Right CAD Datum Annotations */}
+      {/* Top-Left & Top-Right Restrained CAD Labels */}
       <div className="pointer-events-none absolute left-4 top-3 z-20 flex flex-col gap-0.5 text-[9px] uppercase tracking-[0.14em] tabular-nums sm:left-6 sm:top-4 sm:text-[10px]">
-        <span className="text-primary">
+        <span className="font-semibold text-foreground">
           {coreGeometry === "sphere"
-            ? `CAD-CORE // GEODESIC-${GEODESIC_NODE_COUNT} (${GEODESIC_EDGE_COUNT} EDGES)`
-            : "CAD-CORE // AXIAL-REACTOR-5X"}
+            ? `GEODESIC ${GEODESIC_NODE_COUNT} · ${GEODESIC_EDGE_COUNT} EDGES`
+            : "AXIAL REACTOR · 5-STAGE"}
         </span>
         <span className="hidden text-[var(--hud-ink-muted)] sm:inline">
-          BLOOM: HDR THRESHOLD 1.08 // DAMPING: 7.5HZ
+          {palette.themeTitle}
         </span>
       </div>
 
       <div className="pointer-events-none absolute right-4 top-3 z-20 flex flex-col items-end gap-0.5 text-[9px] uppercase tracking-[0.14em] tabular-nums sm:right-6 sm:top-4 sm:text-[10px]">
         <span className="text-[var(--hud-ink-secondary)]">
-          AMP: {(audioAmplitude * 100).toFixed(0).padStart(3, "0")}%
+          AMP {(audioAmplitude * 100).toFixed(0).padStart(3, "0")}%
         </span>
         <span
           className={cn(
@@ -247,10 +306,10 @@ export const CadCoreViewport: React.FC<CadCoreViewportProps> = ({
           )}
         >
           {isSpeaking
-            ? "VOICE OUT // ACTIVE"
+            ? "VOICE ACTIVE"
             : isListening
-              ? "PTT MIC // ARMED"
-              : "CORE // NOMINAL"}
+              ? "PTT ARMED"
+              : "STANDBY"}
         </span>
       </div>
 
@@ -270,26 +329,25 @@ export const CadCoreViewport: React.FC<CadCoreViewportProps> = ({
             toneMappingExposure: 1.0,
           }}
         >
-          <color attach="background" args={["#060911"]} />
-          <ModeReactiveRigLights accentColor={palette.accent} />
+          <ModeReactiveRigLights palette={palette} />
 
           {coreGeometry === "sphere" ? (
             <GeodesicSphereAssembly
-              accentColor={palette.accent}
+              palette={palette}
               isSpeaking={isSpeaking}
               audioAmplitude={audioAmplitude}
               exploded={exploded}
             />
           ) : (
             <AxialArcReactorAssembly
-              accentColor={palette.accent}
+              palette={palette}
               isSpeaking={isSpeaking}
               audioAmplitude={audioAmplitude}
               exploded={exploded}
             />
           )}
 
-          <SelectiveBloomEffect threshold={1.08} strength={0.4} radius={0.24} />
+          <SelectiveBloomEffect threshold={1.08} strength={0.38} radius={0.24} />
 
           <CalloutProjector
             enabled={showCallouts}
@@ -325,46 +383,41 @@ export const CadCoreViewport: React.FC<CadCoreViewportProps> = ({
         onToggleTask={onToggleTask}
       />
 
-      {/* Thin Bottom CAD Telemetry Status Bar */}
-      <div className="hud-theme-transition z-20 flex min-h-7 shrink-0 flex-wrap items-center justify-between gap-2 border-t border-struct bg-panel px-3 py-1 text-[9px] uppercase tracking-[0.12em] text-[var(--hud-ink-secondary)] tabular-nums sm:text-[10px]">
-        <div className="flex flex-wrap items-center gap-3 sm:gap-4">
+      {/* Thin Bottom Viewport Metadata Bar */}
+      <div className="hud-theme-transition z-20 flex h-7 shrink-0 items-center justify-between gap-2 border-t border-struct bg-panel px-3 text-[9px] uppercase tracking-[0.14em] text-[var(--hud-ink-muted)] tabular-nums">
+        <div className="flex items-center gap-3">
           <span>
-            MODE:{" "}
-            <strong className="font-semibold text-primary">
-              {palette.label}
+            VIEW:{" "}
+            <strong className="font-medium text-[var(--hud-ink-secondary)]">
+              ORBIT · 42° FOV
             </strong>
           </span>
-          <span>
-            CORE:{" "}
-            <strong className="font-semibold text-foreground">
-              {coreGeometry === "sphere" ? "SPHERE" : "REACTOR"}
-            </strong>
-          </span>
-          <span>
-            STACK:{" "}
-            <strong className="font-semibold text-foreground">
-              {exploded ? "EXPLODED" : "LOCKED"}
-            </strong>
-          </span>
+          <span className="hidden sm:inline">·</span>
           <button
             type="button"
             onClick={(e) => {
               e.stopPropagation();
               onToggleCallouts();
             }}
-            className="hud-theme-transition hover:text-primary"
+            className="hud-theme-transition hidden hover:text-foreground sm:inline"
           >
             CALLOUTS:{" "}
             <strong
               className={cn(
-                "font-semibold",
-                showCallouts ? "text-primary" : "text-[var(--hud-ink-muted)]"
+                "font-medium",
+                showCallouts
+                  ? "text-primary"
+                  : "text-[var(--hud-ink-secondary)]"
               )}
             >
-              {showCallouts ? `PINNED (${tasks.length})` : "OFF"}
+              {showCallouts ? `ON (${tasks.length})` : "OFF"}
             </strong>
           </button>
         </div>
+
+        <span className="hidden lg:inline">
+          TAB CORE · E STACK · M MIC · C PANEL · DBL-CLICK CALLOUTS
+        </span>
 
         <div className="flex items-center gap-3">
           <span>
@@ -380,8 +433,8 @@ export const CadCoreViewport: React.FC<CadCoreViewportProps> = ({
               {connectionState === "connected" ? "WS-8765 LIVE" : "STANDBY MOCK"}
             </strong>
           </span>
-          <span className="hidden text-[var(--hud-ink-muted)] xl:inline">
-            [TAB] CORE // [E] STACK // [DBL-CLICK] CALLOUTS // [M] PTT
+          <span className="hidden xl:inline">
+            [TAB] CORE · [E] STACK · [DBL-CLICK] CALLOUTS · [M] PTT
           </span>
         </div>
       </div>
