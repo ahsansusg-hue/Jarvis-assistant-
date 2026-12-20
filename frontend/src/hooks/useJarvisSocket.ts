@@ -2,17 +2,29 @@ import { useCallback, useEffect, useRef, useState } from "react";
 import { formatTimestamp } from "@/lib/utils";
 import type {
   ConnectionState,
+  DeviceOrigin,
   JarvisMode,
   JarvisSettings,
   JarvisTask,
   LogEntry,
   LogLevel,
   SystemTelemetry,
+  TargetDevice,
   WsInboundMessage,
 } from "@/types/jarvis";
 
-const DEFAULT_WS_URL =
-  import.meta.env.VITE_JARVIS_WS_URL || "ws://localhost:8765/ws";
+function resolveDefaultWsUrl(): string {
+  const envUrl = import.meta.env.VITE_JARVIS_WS_URL;
+  if (envUrl) return envUrl;
+  if (typeof window !== "undefined") {
+    const proto = window.location.protocol === "https:" ? "wss" : "ws";
+    const host = window.location.hostname || "localhost";
+    return `${proto}://${host}:8765/ws`;
+  }
+  return "ws://localhost:8765/ws";
+}
+
+const DEFAULT_WS_URL = resolveDefaultWsUrl();
 
 const DEFAULT_SETTINGS: JarvisSettings = {
   address_as: "Boss",
@@ -95,6 +107,16 @@ const INITIAL_HISTORY: TelemetryHistory = {
   disk: [60, 60, 61, 61, 61, 61, 61, 61, 61, 61.5],
 };
 
+function getOrCreateDeviceId(): string {
+  if (typeof window === "undefined") return "dev-ssr";
+  const key = "jarvis_device_id";
+  const existing = window.sessionStorage.getItem(key);
+  if (existing) return existing;
+  const created = `dev-${Math.random().toString(36).slice(2, 10)}`;
+  window.sessionStorage.setItem(key, created);
+  return created;
+}
+
 function makeLog(level: LogLevel, message: string, timestamp?: string): LogEntry {
   return {
     id: `${Date.now()}-${Math.random().toString(36).slice(2, 7)}`,
@@ -124,13 +146,31 @@ export function useJarvisSocket({
   const telemetryRef = useRef<SystemTelemetry>(INITIAL_TELEMETRY);
   telemetryRef.current = telemetry;
   const [logs, setLogs] = useState<LogEntry[]>(() => [
-    makeLog("SYS", "HUD INITIALIZED // LOCAL STANDBY TELEMETRY ACTIVE"),
+    makeLog("SYS", "HUD INITIALIZED (LOCAL STANDBY)"),
     makeLog("SYS", `TARGET SOCKET: ${DEFAULT_WS_URL}`),
-    makeLog("JRV", "All instrumentation layers online, Boss."),
+    makeLog("JRV", "Instrumentation ready, Boss."),
   ]);
   const [isSpeaking, setIsSpeaking] = useState(false);
   const [isListening, setIsListening] = useState(false);
   const [audioAmplitude, setAudioAmplitude] = useState(0);
+  const [origin, setOrigin] = useState<DeviceOrigin>(() =>
+    typeof window !== "undefined" && window.innerWidth < 1024 ? "mobile" : "pc"
+  );
+  const [targetDevice, setTargetDevice] = useState<TargetDevice>("auto");
+  const deviceIdRef = useRef<string>(getOrCreateDeviceId());
+  const originRef = useRef<DeviceOrigin>(origin);
+  originRef.current = origin;
+  const targetDeviceRef = useRef<TargetDevice>(targetDevice);
+  targetDeviceRef.current = targetDevice;
+
+  useEffect(() => {
+    const onResize = () => {
+      const next: DeviceOrigin = window.innerWidth < 1024 ? "mobile" : "pc";
+      setOrigin((prev) => (prev === next ? prev : next));
+    };
+    window.addEventListener("resize", onResize);
+    return () => window.removeEventListener("resize", onResize);
+  }, []);
 
   const wsRef = useRef<WebSocket | null>(null);
   const reconnectTimerRef = useRef<number | null>(null);
@@ -310,6 +350,25 @@ export function useJarvisSocket({
                 );
                 break;
               }
+              case "speak": {
+                if (
+                  originRef.current === "mobile" &&
+                  msg.text &&
+                  (!msg.deviceId || msg.deviceId === deviceIdRef.current) &&
+                  typeof window !== "undefined" &&
+                  "speechSynthesis" in window
+                ) {
+                  try {
+                    window.speechSynthesis.cancel();
+                    const utter = new SpeechSynthesisUtterance(msg.text);
+                    utter.rate = 1.02;
+                    window.speechSynthesis.speak(utter);
+                  } catch {
+                    // Ignore browser speech synthesis failures
+                  }
+                }
+                break;
+              }
               case "listening": {
                 setIsListening(Boolean(msg.isListening));
                 break;
@@ -344,7 +403,7 @@ export function useJarvisSocket({
           if (attempt === 0) {
             appendLog(
               "SYS",
-              "BRIDGE STANDBY // START websocket_bridge.py FOR LIVE PYTHON LINK"
+              "BRIDGE STANDBY (START websocket_bridge.py FOR LIVE LINK)"
             );
           }
           attempt += 1;
@@ -505,7 +564,15 @@ export function useJarvisSocket({
       if (!text) return;
 
       appendLog("CMD", text);
-      if (sendWs({ type: "command", text })) {
+      if (
+        sendWs({
+          type: "command",
+          text,
+          origin: originRef.current,
+          deviceId: deviceIdRef.current,
+          target: targetDeviceRef.current,
+        })
+      ) {
         return;
       }
 
@@ -618,6 +685,10 @@ export function useJarvisSocket({
     isSpeaking,
     isListening,
     audioAmplitude,
+    origin,
+    deviceId: deviceIdRef.current,
+    targetDevice,
+    setTargetDevice,
     switchMode,
     toggleMic,
     updateSettings,

@@ -1,6 +1,6 @@
 {
   "address_as": "Boss",
-  "active_mode": "Normal",
+  "active_mode": "Gaming",
   "chat_speak_mode": "Speak",
   "sound_effects": true,
   "show_reticle": true,
@@ -13,7 +13,7 @@
   "dev_dot_count": 114,
   "dev_pulse_intensity": 1.35,
   "dev_explode_amount": 1,
-  "batla_quote": "airplane",
+  "batla_quote": "senpai",
   "intro_tweak": {
     "enabled": true,
     "persona_tone": "Sharp, witty, loyal engineering companion",

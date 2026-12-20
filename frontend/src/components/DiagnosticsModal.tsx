@@ -120,10 +120,10 @@ export const DiagnosticsModal: React.FC<DiagnosticsModalProps> = ({
       <DialogContent className="max-h-[88vh] overflow-y-auto bg-canvas">
         <DialogHeader className="bg-panel">
           <DialogTitle>
-            SYSTEM DIAGNOSTICS &amp; MODE CONFIGURATION
+            SYSTEM SETTINGS &amp; DIAGNOSTICS
           </DialogTitle>
           <DialogDescription>
-            ACTIVE PALETTE: {palette.themeTitle} // JARVIS_SETTINGS.JSON SYNC
+            {palette.themeTitle} · JARVIS_SETTINGS.JSON
           </DialogDescription>
         </DialogHeader>
 
@@ -354,7 +354,7 @@ export const DiagnosticsModal: React.FC<DiagnosticsModalProps> = ({
 
               <FieldSet>
                 <FieldLegend className="text-[#FDA481]">
-                  GAMING MODE // CRIMSON EMBER (#B4182D)
+                  GAMING · CRIMSON EMBER
                 </FieldLegend>
                 <Field orientation="horizontal">
                   <div>
@@ -408,8 +408,8 @@ export const DiagnosticsModal: React.FC<DiagnosticsModalProps> = ({
               </FieldSet>
 
               <FieldSet>
-                <FieldLegend className="text-[#FAFAFA]">
-                  PRODUCTIVITY MODE // EDITORIAL MONO (#E4E4E7)
+                <FieldLegend className="text-foreground">
+                  PRODUCTIVITY · EDITORIAL MONO
                 </FieldLegend>
                 <Field>
                   <FieldLabel>AUTO-LAUNCH APPLICATION LIST</FieldLabel>
@@ -461,7 +461,7 @@ export const DiagnosticsModal: React.FC<DiagnosticsModalProps> = ({
 
               <FieldSet>
                 <FieldLegend className="text-[#C48CB3]">
-                  BATLA MODE // DUSK ORCHID (#C48CB3)
+                  BATLA · DUSK ORCHID
                 </FieldLegend>
                 <Field>
                   <FieldLabel htmlFor="cfg-batla-quote">
@@ -485,8 +485,13 @@ export const DiagnosticsModal: React.FC<DiagnosticsModalProps> = ({
                 >
                   CANCEL
                 </Button>
-                <Button type="button" variant="default" onClick={handleSave}>
-                  APPLY &amp; SAVE CONFIG
+                <Button
+                  type="button"
+                  variant="outline"
+                  className="border-primary bg-panel-elevated text-primary hover:bg-primary hover:text-primary-foreground"
+                  onClick={handleSave}
+                >
+                  SAVE CONFIG
                 </Button>
               </div>
             </FieldGroup>

@@ -79,18 +79,11 @@ const EditorialMetricCard: React.FC<EditorialMetricCardProps> = ({
         </div>
 
         <div className="flex items-baseline gap-1 tabular-nums">
-          <span className="text-[20px] font-semibold leading-none tracking-tight text-foreground">
-            {heroValue}
-          </span>
-          <span className="text-[9px] uppercase tracking-[0.1em] text-[var(--hud-ink-muted)]">
-            {unit}
-          </span>
+          <span className="text-xl font-semibold text-foreground">{heroValue}</span>
+          <span className="text-[9px] text-[var(--hud-ink-muted)]">{unit}</span>
         </div>
 
-        <div
-          aria-hidden="true"
-          className="flex h-5 items-end gap-[2px] border-b border-struct pb-1"
-        >
+        <div className="flex h-8 items-end gap-1">
           {bars.map((val, idx) => {
             const isLatest = idx === bars.length - 1;
             const hPct = Math.max(12, Math.min(100, val));
@@ -219,7 +212,7 @@ export const TelemetryCommandPanel: React.FC<TelemetryCommandPanelProps> = ({
   const completedTasks = tasks.length - openTasks;
 
   return (
-    <aside className="hud-theme-transition flex h-full w-full flex-col border-t border-struct bg-canvas lg:border-l lg:border-t-0">
+    <aside className="hud-theme-transition flex w-full flex-col border-t border-struct bg-canvas lg:h-full lg:border-l lg:border-t-0">
       {/* Section Header */}
       <div className="flex h-9 shrink-0 items-center justify-between bg-panel px-3">
         <span className="text-[10px] font-semibold uppercase tracking-[0.16em] text-foreground">
@@ -313,14 +306,17 @@ export const TelemetryCommandPanel: React.FC<TelemetryCommandPanelProps> = ({
               className="h-6 px-2 text-[9px]"
               onClick={() => setShowTaskAdd((prev) => !prev)}
             >
-              <Plus className="mr-1 h-3 w-3" />
+              <Plus data-icon="inline-start" />
               <span>ADD</span>
             </Button>
             <Button
               type="button"
-              variant={showCallouts ? "default" : "outline"}
+              variant="outline"
               size="sm"
-              className="h-6 px-2 text-[9px]"
+              className={cn(
+                "h-6 px-2 text-[9px]",
+                showCallouts && "border-primary bg-panel-elevated text-primary"
+              )}
               onClick={onToggleCallouts}
             >
               <span>{showCallouts ? "UNPIN" : "PIN"}</span>
@@ -396,7 +392,7 @@ export const TelemetryCommandPanel: React.FC<TelemetryCommandPanelProps> = ({
       <Separator />
 
       {/* Event Log */}
-      <div className="flex min-h-0 flex-1 flex-col bg-canvas">
+      <div className="flex min-h-[140px] flex-1 flex-col bg-canvas lg:min-h-0">
         <div className="flex h-7 shrink-0 items-center justify-between bg-panel-recessed px-3 text-[9px] uppercase tracking-[0.14em] text-[var(--hud-ink-muted)]">
           <span className="font-semibold text-[var(--hud-ink-secondary)]">
             LOG
@@ -407,7 +403,7 @@ export const TelemetryCommandPanel: React.FC<TelemetryCommandPanelProps> = ({
         </div>
         <Separator />
 
-        <ScrollArea className="flex-1 bg-canvas px-2.5 py-2">
+        <ScrollArea className="max-h-44 flex-1 bg-canvas px-2.5 py-2 lg:max-h-none">
           <div className="flex flex-col gap-1.5 text-[11px] leading-snug">
             {dedupedLogs.map((entry) => (
               <div

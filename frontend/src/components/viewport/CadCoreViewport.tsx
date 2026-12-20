@@ -384,12 +384,12 @@ export const CadCoreViewport: React.FC<CadCoreViewportProps> = ({
       />
 
       {/* Thin Bottom Viewport Metadata Bar */}
-      <div className="hud-theme-transition z-20 flex h-7 shrink-0 items-center justify-between gap-2 border-t border-struct bg-panel px-3 text-[9px] uppercase tracking-[0.14em] text-[var(--hud-ink-muted)] tabular-nums">
-        <div className="flex items-center gap-3">
+      <div className="hud-theme-transition z-20 flex h-7 shrink-0 items-center justify-between gap-4 overflow-hidden whitespace-nowrap border-t border-struct bg-panel px-3 text-[9px] uppercase tracking-[0.14em] text-[var(--hud-ink-muted)] tabular-nums">
+        <div className="flex shrink-0 items-center gap-3">
           <span>
             VIEW:{" "}
             <strong className="font-medium text-[var(--hud-ink-secondary)]">
-              ORBIT · 42° FOV
+              ORBIT · 42°
             </strong>
           </span>
           <span className="hidden sm:inline">·</span>
@@ -413,30 +413,25 @@ export const CadCoreViewport: React.FC<CadCoreViewportProps> = ({
               {showCallouts ? `ON (${tasks.length})` : "OFF"}
             </strong>
           </button>
-        </div>
-
-        <span className="hidden lg:inline">
-          TAB CORE · E STACK · M MIC · C PANEL · DBL-CLICK CALLOUTS
-        </span>
-
-        <div className="flex items-center gap-3">
-          <span>
+          <span className="hidden md:inline">·</span>
+          <span className="hidden md:inline">
             LINK:{" "}
             <strong
               className={cn(
-                "font-semibold",
+                "font-medium",
                 connectionState === "connected"
                   ? "text-status-ok"
                   : "text-status-warn"
               )}
             >
-              {connectionState === "connected" ? "WS-8765 LIVE" : "STANDBY MOCK"}
+              {connectionState === "connected" ? "WS-8765" : "STANDBY"}
             </strong>
           </span>
-          <span className="hidden xl:inline">
-            [TAB] CORE · [E] STACK · [DBL-CLICK] CALLOUTS · [M] PTT
-          </span>
         </div>
+
+        <span className="hidden truncate xl:inline">
+          TAB CORE · E STACK · M MIC · C PANEL · DBL-CLICK CALLOUTS
+        </span>
       </div>
     </div>
   );

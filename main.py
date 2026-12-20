@@ -4,6 +4,8 @@ from jarvis_speaker import JarvisSpeaker
 from jarvis_core import TaskEngine
 from jarvis_system import JarvisSystem
 from jarvis_brain import JarvisBrain
+from jarvis_config import JarvisConfig
+from jarvis_modes import JarvisModeEngine
 
 
 def main():
@@ -11,11 +13,16 @@ def main():
     print("   JARVIS LOCAL SYSTEM — INITIALIZING     ")
     print("==========================================")
 
+    config = JarvisConfig()
     speaker = JarvisSpeaker()
     listener = JarvisEars()
     task_engine = TaskEngine()
     system = JarvisSystem()
-    brain = JarvisBrain(task_engine=task_engine, model="qwen2.5:3b")
+    brain = JarvisBrain(
+        task_engine=task_engine,
+        model=config.settings.get("ollama_model", "qwen2.5:3b"),
+    )
+    mode_engine = JarvisModeEngine(config, system, brain)
 
     startup_msg = "All systems online and running locally, Boss."
     print(f"JARVIS: {startup_msg}\n")
@@ -41,8 +48,16 @@ def main():
                 speaker.speak(bye_msg)
                 break
 
-            # --- FAST-PATH 1: Gaming Mode (Instant VRAM Flush) ---
-            if any(phrase in lower for phrase in ["gaming mode", "unload model", "free vram", "clear vram"]):
+            # --- FAST-PATH 1: Voice / Text Mode Switching ---
+            detected_mode = mode_engine.detect_mode_intent(text)
+            if detected_mode:
+                result = mode_engine.activate_mode(detected_mode, force=False)
+                print(f"JARVIS: {result}\n")
+                speaker.speak(result)
+                continue
+
+            # --- FAST-PATH 1B: Instant VRAM Flush ---
+            if any(phrase in lower for phrase in ["unload model", "free vram", "clear vram"]):
                 result = brain.unload_model() if hasattr(brain, "unload_model") else "VRAM flush unavailable, Boss."
                 print(f"JARVIS: {result}\n")
                 speaker.speak(result)
@@ -110,8 +125,8 @@ def main():
                 speaker.speak(str(result))
                 continue
 
-            # --- LOCAL LLM FALLBACK: General Reasoning via Ollama ---
-            reply = brain.think(text)
+            # --- LOCAL LLM FALLBACK: General Reasoning via ModeEngine + Ollama ---
+            reply = mode_engine.process_query(text)
             print(f"JARVIS: {reply}\n")
             speaker.speak(str(reply))
 

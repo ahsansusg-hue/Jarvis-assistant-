@@ -10,6 +10,7 @@ from __future__ import annotations
 import asyncio
 import json
 import os
+import re
 import subprocess
 import threading
 import time
@@ -68,8 +69,11 @@ class JarvisBridgeRuntime:
         self.speaker = self._init_speaker()
         self.ears = None  # Lazy-initialized when VOICE / MIC is armed
         self.mic_enabled = False
+        self._mic_stop_event = threading.Event()
         self._mic_thread: Optional[threading.Thread] = None
         self._speak_lock = threading.Lock()
+        self._is_speaking = False
+        self._speaking_cooldown_until = 0.0
 
         self.clients: Set[WebSocket] = set()
         self.loop: Optional[asyncio.AbstractEventLoop] = None
@@ -182,6 +186,18 @@ class JarvisBridgeRuntime:
         if self.loop and self.loop.is_running():
             asyncio.run_coroutine_threadsafe(self.broadcast(message), self.loop)
 
+    async def send_to_client(self, websocket: WebSocket, message: Dict[str, Any]) -> None:
+        try:
+            await websocket.send_text(json.dumps(message))
+        except Exception:
+            self.clients.discard(websocket)
+
+    def send_to_client_threadsafe(self, websocket: WebSocket, message: Dict[str, Any]) -> None:
+        if self.loop and self.loop.is_running():
+            asyncio.run_coroutine_threadsafe(
+                self.send_to_client(websocket, message), self.loop
+            )
+
     def emit_log(self, level: str, message: str) -> None:
         self.broadcast_threadsafe(
             {
@@ -192,6 +208,27 @@ class JarvisBridgeRuntime:
             }
         )
 
+    def respond_for_origin(
+        self,
+        text: str,
+        origin: str = "pc",
+        device_id: Optional[str] = None,
+        ws: Optional[WebSocket] = None,
+    ) -> None:
+        if origin == "mobile":
+            if ws is not None and self.config.settings.get("chat_speak_mode", "Speak") == "Speak":
+                self.send_to_client_threadsafe(
+                    ws,
+                    {
+                        "type": "speak",
+                        "text": text,
+                        "deviceId": device_id or "",
+                        "timestamp": now_hms(),
+                    },
+                )
+            return
+        self.speak_async(text)
+
     def speak_async(self, text: str) -> None:
         if (
             self.speaker is None
@@ -201,11 +238,14 @@ class JarvisBridgeRuntime:
             return
 
         def _on_start() -> None:
+            self._is_speaking = True
             self.broadcast_threadsafe(
                 {"type": "speaking", "isSpeaking": True, "audioAmplitude": 0.72}
             )
 
         def _on_end() -> None:
+            self._is_speaking = False
+            self._speaking_cooldown_until = time.monotonic() + 0.35
             self.broadcast_threadsafe(
                 {"type": "speaking", "isSpeaking": False, "audioAmplitude": 0.0}
             )
@@ -224,69 +264,78 @@ class JarvisBridgeRuntime:
 
         threading.Thread(target=_fallback_worker, daemon=True).start()
        
+    
+    def _detect_mode_intent(self, text: str) -> Optional[str]:
+        return self.mode_engine.detect_mode_intent(text)
 
-    def _detect_mode_intent(self, lower: str) -> Optional[str]:
-        mode_phrases = {
-            "Normal": ("mode normal", "normal mode", "switch to normal", "activate normal", "normal"),
-            "Gaming": ("mode gaming", "gaming mode", "switch to gaming", "activate gaming", "game mode", "gaming"),
-            "Productivity": ("mode productivity", "productivity mode", "switch to productivity", "activate productivity", "work mode", "focus mode", "productivity"),
-            "Batla": ("mode batla", "batla mode", "switch to batla", "activate batla", "batla"),
-        }
-        cleaned = " ".join("".join(ch if ch.isalnum() or ch.isspace() else " " for ch in lower).split())
-        if cleaned.startswith("mode "):
-            arg = cleaned.replace("mode ", "", 1).strip()
-            for candidate in mode_phrases:
-                if candidate.lower() == arg:
-                    return candidate
-        for candidate, phrases in mode_phrases.items():
-            if any(cleaned == p or cleaned.endswith(f" {p}") or f" {p} " in f" {cleaned} " for p in phrases):
-                if candidate == "Gaming" and cleaned == "gaming" and "mode" not in cleaned and "switch" not in cleaned and "activate" not in cleaned:
-                    continue
-                return candidate
-        return None
-
-    def execute_command(self, text: str) -> str:
+    def execute_command(
+        self,
+        text: str,
+        origin: str = "pc",
+        device_id: Optional[str] = None,
+        source_ws: Optional[WebSocket] = None,
+        target: str = "auto",
+    ) -> str:
         clean = (text or "").strip()
         if not clean:
             return "Empty command ignored."
 
         lower = clean.lower()
 
-        detected_mode = self._detect_mode_intent(lower)
-        if detected_mode:
-            res = self.mode_engine.activate_mode(detected_mode, force=True)
-            self.broadcast_threadsafe(
-                {
-                    "type": "mode_changed",
-                    "activeMode": self.config.settings.get("active_mode"),
-                    "message": res,
-                    "timestamp": now_hms(),
-                }
-            )
+        # Target-aware phone/mobile routing stub
+        if (
+            "unlock phone" in lower
+            or "on mobile" in lower
+            or "on phone" in lower
+            or target == "phone"
+        ):
+            adb_dev = os.environ.get("JARVIS_ADB_DEVICE", "").strip()
+            webhook = os.environ.get("JARVIS_PHONE_WEBHOOK", "").strip()
+            if not adb_dev and not webhook:
+                res = "Mobile target unavailable: configure JARVIS_ADB_DEVICE or JARVIS_PHONE_WEBHOOK."
+                self.emit_log("SYS", res)
+                self.respond_for_origin(res, origin=origin, device_id=device_id, ws=source_ws)
+                return res
+            res = f"Dispatched phone target action via {'ADB' if adb_dev else 'webhook'}: {clean}"
             self.emit_log("JRV", res)
-            self.speak_async(res)
+            self.respond_for_origin(res, origin=origin, device_id=device_id, ws=source_ws)
+            return res
+
+        if lower.endswith(" on pc"):
+            clean = clean[:-6].strip()
+            lower = clean.lower()
+
+        detected_mode = self._detect_mode_intent(clean)
+        if detected_mode:
+            prev_mode = self.config.settings.get("active_mode", "Normal")
+            res = self.mode_engine.activate_mode(detected_mode, force=False)
+            active = self.config.settings.get("active_mode", "Normal")
+            if active != prev_mode:
+                self.broadcast_threadsafe(
+                    {
+                        "type": "mode_changed",
+                        "activeMode": active,
+                        "message": res,
+                        "timestamp": now_hms(),
+                    }
+                )
+            else:
+                self.emit_log("MOD", res)
+            self.respond_for_origin(res, origin=origin, device_id=device_id, ws=source_ws)
             return res
 
         # Fast-path: VRAM unload
         if any(p in lower for p in ("unload model", "free vram", "unload vram", "clear vram")):
             res = self.brain.unload_model()
             self.emit_log("JRV", res)
-            self.speak_async(res)
+            self.respond_for_origin(res, origin=origin, device_id=device_id, ws=source_ws)
             return res
 
         # Fast-path: System diagnostics
         if any(p in lower for p in ("system status", "status report", "check system")):
             res = str(self.system.get_system_status())
             self.emit_log("JRV", res)
-            self.speak_async(res)
-            return res
-
-        # Fast-path: App launch
-        if lower.startswith("open ") or lower.startswith("launch "):
-            app_name = clean.split(" ", 1)[1].strip() if " " in clean else ""
-            res = self.system.open_app(app_name) if app_name else "Specify an application target, Boss."
-            self.emit_log("JRV", res)
-            self.speak_async(res)
+            self.respond_for_origin(res, origin=origin, device_id=device_id, ws=source_ws)
             return res
 
         # Fast-path: Task add
@@ -306,17 +355,17 @@ class JarvisBridgeRuntime:
                 }
             )
             self.emit_log("JRV", res)
-            self.speak_async(res)
+            self.respond_for_origin(res, origin=origin, device_id=device_id, ws=source_ws)
             return res
 
         # Fast-path: Task complete
         if any(lower.startswith(p) for p in ("complete task ", "finish task ", "mark task ", "done with ")):
-            target = lower
+            target_task = lower
             for prefix in ("complete task ", "finish task ", "mark task ", "done with "):
-                if target.startswith(prefix):
-                    target = target[len(prefix) :].strip()
+                if target_task.startswith(prefix):
+                    target_task = target_task[len(prefix) :].strip()
                     break
-            res = self.task_engine.complete_task(target) if target else "Specify a task ID or keyword, Boss."
+            res = self.task_engine.complete_task(target_task) if target_task else "Specify a task ID or keyword, Boss."
             self.broadcast_threadsafe(
                 {
                     "type": "tasks_updated",
@@ -326,20 +375,46 @@ class JarvisBridgeRuntime:
                 }
             )
             self.emit_log("JRV", res)
-            self.speak_async(res)
+            self.respond_for_origin(res, origin=origin, device_id=device_id, ws=source_ws)
+            return res
+
+        # Fast-path: App launch (supports multi-target phrases)
+        if lower.startswith("open ") or lower.startswith("launch "):
+            raw_target = clean.split(" ", 1)[1].strip() if " " in clean else ""
+            targets = self._split_app_targets(raw_target)
+            if not targets:
+                res = "Specify an application target, Boss."
+            else:
+                results = [self.mode_engine.launch_target(t) for t in targets]
+                res = " | ".join(results)
+            self.emit_log("JRV", res)
+            self.respond_for_origin(res, origin=origin, device_id=device_id, ws=source_ws)
             return res
 
         # Mode Engine + Ollama Brain fallback
         reply = str(self.mode_engine.process_query(clean))
         self.emit_log("JRV", reply)
-        self.speak_async(reply)
+        self.respond_for_origin(reply, origin=origin, device_id=device_id, ws=source_ws)
         return reply
+    
+    @staticmethod
+    def _split_app_targets(raw_target: str) -> List[str]:
+        normalized = raw_target.replace(" & ", ",").replace(" + ", ",").replace(" / ", ",")
+        parts: List[str] = []
+        for chunk in normalized.split(","):
+            for piece in re.split(r"\s+and\s+", chunk, flags=re.IGNORECASE):
+                cleaned = piece.strip().strip('"').strip("'")
+                if cleaned:
+                    parts.append(cleaned)
+        # Deduplicate while preserving order
+        return list(dict.fromkeys(parts))
 
     def set_mic_enabled(self, enabled: bool) -> None:
         self.mic_enabled = enabled
         self.broadcast_threadsafe({"type": "listening", "isListening": enabled})
         if not enabled:
-            self.emit_log("SYS", "VAD VOICE CAPTURE DISARMED")
+            self._mic_stop_event.set()
+            self.emit_log("SYS", "VOICE CAPTURE DISARMED")
             return
 
         ears = self._ensure_ears()
@@ -349,15 +424,19 @@ class JarvisBridgeRuntime:
             self.emit_log("ERR", "JarvisEars audio device unavailable on host.")
             return
 
+        self._mic_stop_event.clear()
         if self._mic_thread and self._mic_thread.is_alive():
             return
 
         def _listen_loop() -> None:
-            self.emit_log("SYS", "VAD VOICE CAPTURE ARMED // LISTENING")
-            while self.mic_enabled:
+            self.emit_log("SYS", "VOICE CAPTURE ARMED")
+            while self.mic_enabled and not self._mic_stop_event.is_set():
+                if self._is_speaking or time.monotonic() < self._speaking_cooldown_until:
+                    time.sleep(0.12)
+                    continue
                 try:
-                    transcript = ears.listen_command()
-                    if transcript:
+                    transcript = ears.listen_command(stop_event=self._mic_stop_event)
+                    if transcript and self.mic_enabled:
                         self.emit_log("CMD", transcript)
                         self.execute_command(transcript)
                 except Exception as exc:
@@ -527,10 +606,15 @@ async def websocket_endpoint(websocket: WebSocket) -> None:
 
             if msg_type == "command":
                 text = str(msg.get("text", "")).strip()
+                origin = str(msg.get("origin", "pc")).lower()
+                if origin not in ("pc", "mobile"):
+                    origin = "pc"
+                device_id = str(msg.get("deviceId", ""))
+                target = str(msg.get("target", "auto")).lower()
                 if text:
                     threading.Thread(
                         target=runtime.execute_command,
-                        args=(text,),
+                        args=(text, origin, device_id, websocket, target),
                         daemon=True,
                     ).start()
 

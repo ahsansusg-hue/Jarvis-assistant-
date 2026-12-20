@@ -1,7 +1,13 @@
 import os
+import re
 import subprocess
 import threading
 import time
+
+try:
+    import psutil
+except ImportError:
+    psutil = None
 
 try:
     import winsound
@@ -16,6 +22,40 @@ class JarvisModeEngine:
         self.brain = brain
         self._mode_lock = threading.Lock()
         self._last_mode_switch_ts = 0.0
+        self._locked_apps: list[str] = []
+
+    def _is_app_running(self, target: str) -> bool:
+        if psutil is None:
+            return False
+        raw = (target or "").strip().strip('"')
+        if not raw:
+            return False
+        base = os.path.basename(raw).lower()
+        stem = os.path.splitext(base)[0]
+        candidates = {base, stem, f"{stem}.exe"}
+        try:
+            for proc in psutil.process_iter(["name"]):
+                pname = (proc.info.get("name") or "").strip().lower()
+                if not pname:
+                    continue
+                pstem = os.path.splitext(pname)[0]
+                if pname in candidates or pstem == stem:
+                    return True
+        except Exception:
+            return False
+        return False
+
+    def enforce_mode_lock(self):
+        """Ensures locked apps for the active mode remain running without duplicating existing windows."""
+        if not self._locked_apps:
+            return []
+        actions = []
+        for app in self._locked_apps:
+            if not self._is_app_running(app):
+                res = self.launch_target(app)
+                if res:
+                    actions.append(res)
+        return actions
 
     def address(self):
         return (self.config.settings.get("address_as") or "Boss").strip()
@@ -90,19 +130,142 @@ class JarvisModeEngine:
         self.play_fx("arc_assemble" if matched == "Developer" else "mode_switch")
         actions_taken = [f"{matched} Mode live"]
 
+        mode_apps = [app.strip() for app in mode_cfg.get("apps", []) if app.strip()]
+        self._locked_apps = list(mode_apps)
+
         if matched == "Gaming":
             if mode_cfg.get("unload_vram", True) and hasattr(self.brain, "unload_model"):
                 actions_taken.append(self.brain.unload_model())
             game = mode_cfg.get("current_game", "").strip()
             if game:
-                actions_taken.append(self.launch_target(game))
+                if self._is_app_running(game):
+                    actions_taken.append(f"{os.path.basename(game)} already running")
+                else:
+                    actions_taken.append(self.launch_target(game))
 
-        for app in mode_cfg.get("apps", []):
-            if app.strip():
-                actions_taken.append(self.launch_target(app.strip()))
+        for app in mode_apps:
+            if self._is_app_running(app):
+                actions_taken.append(f"{app} already running")
+            else:
+                actions_taken.append(self.launch_target(app))
 
         self.config.record_activity(f"Switched to {matched} Mode")
         return " | ".join(actions_taken)
+
+    @staticmethod
+    def detect_mode_intent(text):
+        """
+        Parses typed or spoken mode commands for Normal, Gaming, Productivity, and Batla.
+        Returns canonical mode key ('Normal' | 'Gaming' | 'Productivity' | 'Batla') or None.
+        """
+        if not text:
+            return None
+
+        cleaned = re.sub(r"[^a-z0-9\s]", " ", text.lower())
+        cleaned = " ".join(cleaned.split())
+        if not cleaned:
+            return None
+
+        # Strip common wake/politeness prefixes & trailing fillers
+        prefixes = (
+            "hey jarvis ",
+            "ok jarvis ",
+            "okay jarvis ",
+            "yo jarvis ",
+            "jarvis ",
+            "please ",
+            "can you ",
+            "could you ",
+            "would you ",
+            "just ",
+            "now ",
+        )
+        changed = True
+        while changed:
+            changed = False
+            for p in prefixes:
+                if cleaned.startswith(p):
+                    cleaned = cleaned[len(p) :].strip()
+                    changed = True
+
+        for suffix in (" please", " now", " right now", " boss", " for me"):
+            if cleaned.endswith(suffix):
+                cleaned = cleaned[: -len(suffix)].strip()
+
+        if not cleaned:
+            return None
+
+        canonical_aliases = {
+            "normal": "Normal",
+            "standard": "Normal",
+            "default": "Normal",
+            "gaming": "Gaming",
+            "game": "Gaming",
+            "productivity": "Productivity",
+            "productive": "Productivity",
+            "work": "Productivity",
+            "focus": "Productivity",
+            "coding": "Productivity",
+            "batla": "Batla",
+            "butla": "Batla",
+            "butler": "Batla",
+        }
+
+        # 1. Exact single-word or bare alias after filler stripping
+        if cleaned in canonical_aliases:
+            return canonical_aliases[cleaned]
+
+        # 2. Direct verb/prefix patterns: "mode gaming", "switch to gaming mode", "activate batla", etc.
+        action_patterns = (
+            r"^(?:mode|set mode(?: to)?|switch(?: mode)? to|change(?: mode)? to|go to|enter|activate|enable|turn on|put on|start|launch)\s+([a-z0-9]+)(?:\s+mode)?$",
+            r"^([a-z0-9]+)\s+mode(?:\s+(?:on|now|activate|enabled))?$",
+        )
+        for pat in action_patterns:
+            m = re.match(pat, cleaned)
+            if m:
+                token = m.group(1)
+                if token in canonical_aliases:
+                    return canonical_aliases[token]
+
+        # 3. Short natural spoken phrases containing an explicit multi-word mode phrase
+        words = cleaned.split()
+        if len(words) <= 8:
+            explicit_phrases = (
+                ("normal mode", "Normal"),
+                ("standard mode", "Normal"),
+                ("default mode", "Normal"),
+                ("mode normal", "Normal"),
+                ("switch to normal", "Normal"),
+                ("activate normal", "Normal"),
+                ("gaming mode", "Gaming"),
+                ("game mode", "Gaming"),
+                ("mode gaming", "Gaming"),
+                ("switch to gaming", "Gaming"),
+                ("activate gaming", "Gaming"),
+                ("lets game", "Gaming"),
+                ("let us game", "Gaming"),
+                ("productivity mode", "Productivity"),
+                ("work mode", "Productivity"),
+                ("focus mode", "Productivity"),
+                ("coding mode", "Productivity"),
+                ("mode productivity", "Productivity"),
+                ("switch to productivity", "Productivity"),
+                ("activate productivity", "Productivity"),
+                ("batla mode", "Batla"),
+                ("butla mode", "Batla"),
+                ("butler mode", "Batla"),
+                ("mode batla", "Batla"),
+                ("switch to batla", "Batla"),
+                ("activate batla", "Batla"),
+                ("switch to butla", "Batla"),
+                ("activate butla", "Batla"),
+            )
+            padded = f" {cleaned} "
+            for phrase, mode_key in explicit_phrases:
+                if f" {phrase} " in padded:
+                    return mode_key
+
+        return None
 
     def check_custom_keyword(self, user_text):
         lower = user_text.lower().strip()

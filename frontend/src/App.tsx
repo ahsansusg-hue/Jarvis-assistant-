@@ -1,5 +1,6 @@
 import React, { useCallback, useEffect, useState } from "react";
 import { DiagnosticsModal } from "@/components/DiagnosticsModal";
+import { MobileHud } from "@/components/MobileHud";
 import { TelemetryCommandPanel } from "@/components/TelemetryCommandPanel";
 import { TopNavBar } from "@/components/TopNavBar";
 import { CadCoreViewport } from "@/components/viewport/CadCoreViewport";
@@ -15,6 +16,17 @@ const HudWorkspace: React.FC = () => {
   const [panelOpen, setPanelOpen] = useState<boolean>(true);
   const [diagnosticsOpen, setDiagnosticsOpen] = useState<boolean>(false);
   const [showCallouts, setShowCallouts] = useState<boolean>(false);
+  const [isDesktop, setIsDesktop] = useState<boolean>(() =>
+    typeof window !== "undefined" ? window.innerWidth >= 1024 : true
+  );
+
+  useEffect(() => {
+    const mq = window.matchMedia("(min-width: 1024px)");
+    const update = () => setIsDesktop(mq.matches);
+    update();
+    mq.addEventListener("change", update);
+    return () => mq.removeEventListener("change", update);
+  }, []);
 
   const {
     connectionState,
@@ -27,6 +39,8 @@ const HudWorkspace: React.FC = () => {
     isSpeaking,
     isListening,
     audioAmplitude,
+    targetDevice,
+    setTargetDevice,
     switchMode,
     toggleMic,
     updateSettings,
@@ -101,8 +115,27 @@ const HudWorkspace: React.FC = () => {
     return () => window.removeEventListener("keydown", onKeyDown);
   }, [handleToggleGeometry, handleToggleStack, toggleMic]);
 
+  if (!isDesktop) {
+    return (
+      <MobileHud
+        connectionState={connectionState}
+        telemetry={telemetry}
+        tasks={tasks}
+        logs={logs}
+        isListening={isListening}
+        targetDevice={targetDevice}
+        onTargetDeviceChange={setTargetDevice}
+        onModeChange={switchMode}
+        onToggleMic={toggleMic}
+        onSendCommand={sendCommand}
+        onToggleTask={toggleTaskStatus}
+        onAddTask={addTask}
+      />
+    );
+  }
+
   return (
-    <div className="flex h-dvh w-screen flex-col overflow-hidden bg-canvas text-foreground">
+    <div className="hidden h-dvh w-screen flex-col overflow-hidden bg-canvas text-foreground lg:flex">
       <TopNavBar
         coreGeometry={coreGeometry}
         stackState={stackState}
@@ -123,8 +156,8 @@ const HudWorkspace: React.FC = () => {
       <main className="flex min-h-0 flex-1 flex-col overflow-hidden lg:flex-row">
         <section
           className={cn(
-            "min-h-0 min-w-0 flex-1 p-1.5 sm:p-2",
-            panelOpen ? "h-[54%] lg:h-full lg:w-[70%]" : "h-full w-full"
+            "min-h-[40vh] min-w-0 flex-1 p-1.5 sm:p-2",
+            panelOpen ? "lg:h-full lg:w-[70%]" : "h-full w-full"
           )}
         >
           <CadCoreViewport
@@ -144,7 +177,7 @@ const HudWorkspace: React.FC = () => {
         </section>
 
         {panelOpen && (
-          <section className="h-[46%] min-h-0 w-full shrink-0 lg:h-full lg:w-[30%] lg:min-w-[320px] lg:max-w-[480px]">
+          <section className="max-h-[55vh] min-h-0 w-full shrink-0 overflow-y-auto lg:h-full lg:max-h-none lg:w-[30%] lg:min-w-[320px] lg:max-w-[480px] lg:overflow-hidden">
             <TelemetryCommandPanel
               telemetry={telemetry}
               telemetryHistory={telemetryHistory}

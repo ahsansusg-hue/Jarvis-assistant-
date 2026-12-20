@@ -6,6 +6,10 @@ export type StackState = "locked" | "exploded";
 
 export type ConnectionState = "connected" | "connecting" | "disconnected";
 
+export type DeviceOrigin = "pc" | "mobile";
+
+export type TargetDevice = "auto" | "pc" | "phone";
+
 export interface ModeProfile {
   color: string;
   apps: string[];
@@ -93,6 +97,7 @@ export interface WsInboundMessage {
     | "tasks_updated"
     | "settings_updated"
     | "speaking"
+    | "speak"
     | "listening"
     | "error";
   payload?: unknown;
@@ -102,6 +107,8 @@ export interface WsInboundMessage {
   telemetry?: SystemTelemetry;
   level?: LogLevel;
   message?: string;
+  text?: string;
+  deviceId?: string;
   timestamp?: string;
   isSpeaking?: boolean;
   audioAmplitude?: number;
