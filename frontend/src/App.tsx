@@ -7,7 +7,7 @@ import { CadCoreViewport } from "@/components/viewport/CadCoreViewport";
 import { ModeProvider, useModeColor } from "@/context/ModeContext";
 import { useJarvisSocket } from "@/hooks/useJarvisSocket";
 import { cn } from "@/lib/utils";
-import type { CoreGeometry, StackState } from "@/types/jarvis";
+import type { CoreGeometry, JarvisSettings, StackState } from "@/types/jarvis";
 
 const HudWorkspace: React.FC = () => {
   const { mode, setMode } = useModeColor();
@@ -49,6 +49,8 @@ const HudWorkspace: React.FC = () => {
     unloadVram,
     sendCommand,
     appendLog,
+    installedApps,
+    requestApps,
   } = useJarvisSocket({
     activeMode: mode,
     onModeSync: setMode,
@@ -198,10 +200,12 @@ const HudWorkspace: React.FC = () => {
         open={diagnosticsOpen}
         onOpenChange={setDiagnosticsOpen}
         telemetry={telemetry}
-        settings={settings}
+        settings={settings as unknown as Record<string, unknown>}
         wsUrl={wsUrl}
         isConnected={connectionState === "connected"}
-        onSaveSettings={updateSettings}
+        installedApps={installedApps}
+        onRequestApps={requestApps}
+        onSaveSettings={(next) => updateSettings(next as unknown as JarvisSettings)}
         onUnloadVram={unloadVram}
       />
     </div>

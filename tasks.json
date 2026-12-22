@@ -18,5 +18,10 @@
         "id": 4,
         "title": "setting up your GUI",
         "status": "completed"
+    },
+    {
+        "id": 5,
+        "title": "take a nap",
+        "status": "completed"
     }
 ]

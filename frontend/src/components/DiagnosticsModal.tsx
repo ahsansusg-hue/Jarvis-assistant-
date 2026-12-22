@@ -1,46 +1,72 @@
-import React, { useEffect, useState } from "react";
-import { Plus, Trash2 } from "lucide-react";
-import { Badge } from "@/components/ui/badge";
+import React, { useEffect, useMemo, useState } from "react";
+import { AppWindow, Cpu, Search, Sliders, Volume2, X } from "lucide-react";
 import { Button } from "@/components/ui/button";
-import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
-import {
-  Dialog,
-  DialogContent,
-  DialogDescription,
-  DialogHeader,
-  DialogTitle,
-} from "@/components/ui/dialog";
-import {
-  Field,
-  FieldDescription,
-  FieldGroup,
-  FieldLabel,
-  FieldLegend,
-  FieldSet,
-} from "@/components/ui/field";
 import { Input } from "@/components/ui/input";
-import {
-  InputGroup,
-  InputGroupAddon,
-  InputGroupButton,
-  InputGroupInput,
-} from "@/components/ui/input-group";
-import { Progress } from "@/components/ui/progress";
 import { Switch } from "@/components/ui/switch";
-import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs";
-import { useModeColor } from "@/context/ModeContext";
-import type { JarvisSettings, SystemTelemetry } from "@/types/jarvis";
+import { cn } from "@/lib/utils";
+import type { SystemTelemetry } from "@/types/jarvis";
+
+export interface InstalledAppEntry {
+  id: string;
+  name: string;
+  target: string;
+}
+
+interface ModeConfig {
+  color?: string;
+  apps?: string[];
+  current_game?: string;
+  unload_vram?: boolean;
+  prompt_modifier?: string;
+}
 
 interface DiagnosticsModalProps {
   open: boolean;
   onOpenChange: (open: boolean) => void;
   telemetry: SystemTelemetry;
-  settings: JarvisSettings;
+  settings: Record<string, unknown>;
   wsUrl: string;
   isConnected: boolean;
-  onSaveSettings: (next: JarvisSettings) => void;
+  installedApps?: InstalledAppEntry[];
+  onRequestApps?: () => void;
+  onSaveSettings: (next: Record<string, unknown>) => void;
   onUnloadVram: () => void;
 }
+
+const MODE_NAMES = ["Normal", "Gaming", "Productivity", "Batla"] as const;
+type ModeName = (typeof MODE_NAMES)[number];
+
+const DEFAULT_MODES: Record<ModeName, ModeConfig> = {
+  Normal: {
+    color: "#00E5FF",
+    apps: [],
+    current_game: "",
+    unload_vram: true,
+    prompt_modifier: "Respond clearly, concisely, and helpfully.",
+  },
+  Gaming: {
+    color: "#FF7A00",
+    apps: [],
+    current_game: "",
+    unload_vram: true,
+    prompt_modifier: "Keep responses ultra-brief so the user can focus on gaming.",
+  },
+  Productivity: {
+    color: "#00FF9D",
+    apps: ["code"],
+    current_game: "",
+    unload_vram: false,
+    prompt_modifier:
+      "Maximize precision, structure, and actionable engineering depth for productivity tasks.",
+  },
+  Batla: {
+    color: "#B829FF",
+    apps: [],
+    current_game: "",
+    unload_vram: false,
+    prompt_modifier: "Playful cursed gatekeeper mode.",
+  },
+};
 
 export const DiagnosticsModal: React.FC<DiagnosticsModalProps> = ({
   open,
@@ -49,455 +75,759 @@ export const DiagnosticsModal: React.FC<DiagnosticsModalProps> = ({
   settings,
   wsUrl,
   isConnected,
+  installedApps = [],
+  onRequestApps,
   onSaveSettings,
   onUnloadVram,
 }) => {
-  const { palette } = useModeColor();
-  const [draft, setDraft] = useState<JarvisSettings>(settings);
-  const [newAppInput, setNewAppInput] = useState("");
+  const [tab, setTab] = useState<"keywords" | "personal" | "modes" | "system">(
+    "keywords"
+  );
+
+  // Keyword Apps state
+  const [keywordApps, setKeywordApps] = useState<Record<string, string[]>>({});
+  const [activeKeyword, setActiveKeyword] = useState<string>("");
+  const [newKeyword, setNewKeyword] = useState<string>("");
+  const [search, setSearch] = useState<string>("");
+
+  // Personal tab state
+  const [addressAs, setAddressAs] = useState<string>("Boss");
+  const [personaTone, setPersonaTone] = useState<string>(
+    "Sharp, witty, loyal engineering companion"
+  );
+  const [welcomeTemplate, setWelcomeTemplate] = useState<string>(
+    "Welcome back, Boss. Last session we worked on: {last_work}."
+  );
+  const [introEnabled, setIntroEnabled] = useState<boolean>(true);
+  const [ollamaModel, setOllamaModel] = useState<string>("qwen2.5:3b");
+  const [chatSpeakMode, setChatSpeakMode] = useState<string>("Speak");
+  const [ideologyEnabled, setIdeologyEnabled] = useState<boolean>(true);
+  const [proactiveIdeas, setProactiveIdeas] = useState<boolean>(true);
+  const [soundEffects, setSoundEffects] = useState<boolean>(true);
+  const [showReticle, setShowReticle] = useState<boolean>(true);
+  const [showBrackets, setShowBrackets] = useState<boolean>(true);
+  const [autoListenAfterReply, setAutoListenAfterReply] =
+    useState<boolean>(false);
+
+  // Mode Settings tab state
+  const [activeMode, setActiveMode] = useState<string>("Normal");
+  const [editingMode, setEditingMode] = useState<ModeName>("Gaming");
+  const [modesMap, setModesMap] = useState<Record<string, ModeConfig>>(
+    DEFAULT_MODES
+  );
+  const [batlaQuote, setBatlaQuote] = useState<string>("senpai");
+
+  // System & Developer state
+  const [devUnlocked, setDevUnlocked] = useState<boolean>(false);
+  const [devUiTheme, setDevUiTheme] = useState<string>("default_sphere");
+  const [devCoreStyle, setDevCoreStyle] = useState<string>("arc_reactor");
+  const [devDotCount, setDevDotCount] = useState<number>(114);
+  const [devPulseIntensity, setDevPulseIntensity] = useState<number>(1.35);
+  const [devExplodeAmount, setDevExplodeAmount] = useState<number>(1);
 
   useEffect(() => {
-    if (open) {
-      setDraft(JSON.parse(JSON.stringify(settings)) as JarvisSettings);
+    if (!open) return;
+
+    const rawKw = (settings.keyword_apps as Record<string, string[]>) || {};
+    const normalizedKw: Record<string, string[]> = {};
+    for (const [k, v] of Object.entries(rawKw)) {
+      normalizedKw[k] = Array.isArray(v) ? v : [];
     }
-  }, [open, settings]);
+    setKeywordApps(normalizedKw);
+    const keys = Object.keys(normalizedKw);
+    setActiveKeyword((prev) =>
+      prev && normalizedKw[prev] ? prev : keys[0] || ""
+    );
 
-  const handleSave = () => {
-    onSaveSettings(draft);
-    onOpenChange(false);
-  };
+    const intro = (settings.intro_tweak as Record<string, unknown>) || {};
+    const ideology = (settings.ideology as Record<string, unknown>) || {};
 
-  const addProductivityApp = () => {
-    const clean = newAppInput.trim();
-    if (!clean) return;
-    setDraft((prev) => {
-      const existing = prev.modes.Productivity.apps || [];
-      if (existing.includes(clean)) return prev;
-      return {
-        ...prev,
-        modes: {
-          ...prev.modes,
-          Productivity: {
-            ...prev.modes.Productivity,
-            apps: [...existing, clean],
-          },
-        },
-      };
-    });
-    setNewAppInput("");
-  };
+    setAddressAs(String(settings.address_as ?? "Boss"));
+    setPersonaTone(
+      String(
+        intro.persona_tone ?? "Sharp, witty, loyal engineering companion"
+      )
+    );
+    setWelcomeTemplate(
+      String(
+        intro.welcome_template ??
+          "Welcome back, Boss. Last session we worked on: {last_work}."
+      )
+    );
+    setIntroEnabled(Boolean(intro.enabled ?? true));
+    setOllamaModel(
+      String(settings.ollama_model ?? telemetry.ollamaModel ?? "qwen2.5:3b")
+    );
+    setChatSpeakMode(String(settings.chat_speak_mode ?? "Speak"));
+    setIdeologyEnabled(Boolean(ideology.enabled ?? true));
+    setProactiveIdeas(Boolean(ideology.proactive_ideas ?? true));
+    setSoundEffects(Boolean(settings.sound_effects ?? true));
+    setShowReticle(Boolean(settings.show_reticle ?? true));
+    setShowBrackets(Boolean(settings.show_brackets ?? true));
+    setAutoListenAfterReply(Boolean(settings.auto_listen_after_reply ?? false));
 
-  const removeProductivityApp = (app: string) => {
-    setDraft((prev) => ({
+    const rawModes = (settings.modes as Record<string, ModeConfig>) || {};
+    const mergedModes: Record<string, ModeConfig> = {};
+    for (const name of MODE_NAMES) {
+      mergedModes[name] = { ...DEFAULT_MODES[name], ...(rawModes[name] || {}) };
+    }
+    setModesMap(mergedModes);
+    setActiveMode(String(settings.active_mode ?? "Normal"));
+    setBatlaQuote(String(settings.batla_quote ?? "senpai"));
+
+    setDevUnlocked(Boolean(settings.developer_mode_unlocked ?? false));
+    setDevUiTheme(String(settings.dev_ui_theme ?? "default_sphere"));
+    setDevCoreStyle(String(settings.dev_core_style ?? "arc_reactor"));
+    setDevDotCount(Number(settings.dev_dot_count ?? 114));
+    setDevPulseIntensity(Number(settings.dev_pulse_intensity ?? 1.35));
+    setDevExplodeAmount(Number(settings.dev_explode_amount ?? 1));
+
+    onRequestApps?.();
+  }, [open, settings, telemetry.ollamaModel, onRequestApps]);
+
+  const filteredApps = useMemo(() => {
+    const q = search.trim().toLowerCase();
+    if (!q) return installedApps;
+    return installedApps.filter(
+      (app) =>
+        app.name.toLowerCase().includes(q) ||
+        app.target.toLowerCase().includes(q)
+    );
+  }, [installedApps, search]);
+
+  if (!open) return null;
+
+  const selectedTargets = activeKeyword ? keywordApps[activeKeyword] || [] : [];
+  const currentModeCfg = modesMap[editingMode] || DEFAULT_MODES[editingMode];
+
+  const updateModeField = <K extends keyof ModeConfig>(
+    field: K,
+    value: ModeConfig[K]
+  ) => {
+    setModesMap((prev) => ({
       ...prev,
-      modes: {
-        ...prev.modes,
-        Productivity: {
-          ...prev.modes.Productivity,
-          apps: prev.modes.Productivity.apps.filter((item) => item !== app),
-        },
+      [editingMode]: {
+        ...(prev[editingMode] || DEFAULT_MODES[editingMode]),
+        [field]: value,
       },
     }));
   };
 
-  const vramPct =
-    telemetry.vramUsedGb !== null &&
-    telemetry.vramTotalGb !== null &&
-    telemetry.vramTotalGb > 0
-      ? (telemetry.vramUsedGb / telemetry.vramTotalGb) * 100
-      : telemetry.gpuPercent ?? 0;
+  const handleAddKeyword = (e: React.FormEvent) => {
+    e.preventDefault();
+    const clean = newKeyword.trim().toLowerCase();
+    if (!clean) return;
+    setKeywordApps((prev) => ({
+      ...prev,
+      [clean]: prev[clean] ?? [],
+    }));
+    setActiveKeyword(clean);
+    setNewKeyword("");
+  };
 
-  const swatches = [
-    { name: "SHADOW", hex: palette.shadowDeep },
-    { name: "AMBIENT", hex: palette.ambient },
-    { name: "MID-TONE", hex: palette.mid },
-    { name: "EMISSIVE", hex: palette.accent },
-    { name: "SPECULAR", hex: palette.specular },
-  ];
+  const handleToggleApp = (target: string, checked: boolean) => {
+    if (!activeKeyword) return;
+    setKeywordApps((prev) => {
+      const current = new Set(prev[activeKeyword] || []);
+      if (checked) current.add(target);
+      else current.delete(target);
+      return { ...prev, [activeKeyword]: Array.from(current) };
+    });
+  };
+
+  const handleSave = () => {
+    const prevIntro = (settings.intro_tweak as Record<string, unknown>) || {};
+    const prevIdeology = (settings.ideology as Record<string, unknown>) || {};
+
+    onSaveSettings({
+      ...settings,
+      address_as: addressAs.trim() || "Boss",
+      active_mode: activeMode,
+      chat_speak_mode: chatSpeakMode,
+      sound_effects: soundEffects,
+      show_reticle: showReticle,
+      show_brackets: showBrackets,
+      auto_listen_after_reply: autoListenAfterReply,
+      ollama_model: ollamaModel.trim() || "qwen2.5:3b",
+      developer_mode_unlocked: devUnlocked,
+      dev_ui_theme: devUiTheme.trim() || "default_sphere",
+      dev_core_style: devCoreStyle.trim() || "arc_reactor",
+      dev_dot_count: Number.isFinite(devDotCount) ? devDotCount : 114,
+      dev_pulse_intensity: Number.isFinite(devPulseIntensity)
+        ? devPulseIntensity
+        : 1.35,
+      dev_explode_amount: Number.isFinite(devExplodeAmount)
+        ? devExplodeAmount
+        : 1,
+      batla_quote: batlaQuote,
+      intro_tweak: {
+        ...prevIntro,
+        enabled: introEnabled,
+        persona_tone: personaTone,
+        welcome_template: welcomeTemplate,
+      },
+      ideology: {
+        ...prevIdeology,
+        enabled: ideologyEnabled,
+        proactive_ideas: proactiveIdeas,
+      },
+      modes: modesMap,
+      keyword_apps: keywordApps,
+    });
+    onOpenChange(false);
+  };
 
   return (
-    <Dialog open={open} onOpenChange={onOpenChange}>
-      <DialogContent className="max-h-[88vh] overflow-y-auto bg-canvas">
-        <DialogHeader className="bg-panel">
-          <DialogTitle>
-            SYSTEM SETTINGS &amp; DIAGNOSTICS
-          </DialogTitle>
-          <DialogDescription>
-            {palette.themeTitle} · JARVIS_SETTINGS.JSON
-          </DialogDescription>
-        </DialogHeader>
-
-        <Tabs defaultValue="diagnostics" className="w-full">
-          <div className="flex flex-wrap items-center justify-between gap-2 border-b border-struct bg-panel px-5 py-2.5">
-            <TabsList>
-              <TabsTrigger value="diagnostics">HARDWARE TELEMETRY</TabsTrigger>
-              <TabsTrigger value="modes">MODE SETTINGS</TabsTrigger>
-            </TabsList>
-
-            <Badge variant={isConnected ? "ok" : "warn"}>
-              {isConnected ? "BRIDGE: ONLINE" : "BRIDGE: STANDBY"}
-            </Badge>
+    <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/80 p-4">
+      <div className="flex max-h-[88vh] w-full max-w-3xl flex-col rounded-md border border-zinc-800 bg-zinc-950 text-zinc-50">
+        {/* Header */}
+        <div className="flex items-center justify-between border-b border-zinc-800 px-5 py-4">
+          <div>
+            <h2 className="text-base font-semibold tracking-tight text-white">
+              Settings
+            </h2>
+            <p className="text-xs text-zinc-400">
+              {isConnected ? `Connected · ${wsUrl}` : `Offline · ${wsUrl}`}
+            </p>
           </div>
+          <Button
+            type="button"
+            variant="ghost"
+            size="icon"
+            className="text-zinc-300 hover:bg-zinc-900 hover:text-white"
+            onClick={() => onOpenChange(false)}
+          >
+            <X className="h-4 w-4" />
+          </Button>
+        </div>
 
-          {/* Active Multi-Stop Swatch Telemetry Strip */}
-          <div className="grid grid-cols-5 border-b border-struct bg-panel-recessed">
-            {swatches.map((sw) => (
-              <div
-                key={sw.name}
-                className="flex items-center gap-2 border-r border-struct px-3 py-1.5 last:border-r-0"
-              >
-                <span
-                  className="hud-theme-transition size-3 shrink-0 border border-struct"
-                  style={{ backgroundColor: sw.hex }}
-                  aria-hidden="true"
-                />
-                <div className="flex min-w-0 flex-col">
-                  <span className="truncate text-[8px] uppercase tracking-[0.12em] text-[var(--hud-ink-muted)]">
-                    {sw.name}
-                  </span>
-                  <span className="truncate text-[9px] text-foreground tabular-nums">
-                    {sw.hex}
-                  </span>
+        {/* Tabs */}
+        <div className="flex flex-wrap gap-2 border-b border-zinc-800 bg-zinc-900/50 px-5 py-2.5">
+          {[
+            { id: "keywords", label: "Keyword Apps", icon: AppWindow },
+            { id: "personal", label: "Personal", icon: Volume2 },
+            { id: "modes", label: "Mode Settings", icon: Sliders },
+            { id: "system", label: "System & Dev", icon: Cpu },
+          ].map(({ id, label, icon: Icon }) => (
+            <button
+              key={id}
+              type="button"
+              onClick={() => setTab(id as typeof tab)}
+              className={cn(
+                "inline-flex items-center gap-2 rounded-md px-3 py-1.5 text-sm font-medium transition-colors",
+                tab === id
+                  ? "bg-white text-zinc-950"
+                  : "text-zinc-400 hover:bg-zinc-800 hover:text-white"
+              )}
+            >
+              <Icon className="h-4 w-4" />
+              {label}
+            </button>
+          ))}
+        </div>
+
+        {/* Body */}
+        <div className="min-h-0 flex-1 overflow-y-auto p-5">
+          {tab === "keywords" && (
+            <div className="grid gap-5 md:grid-cols-[220px_1fr]">
+              <div className="flex flex-col gap-3">
+                <form onSubmit={handleAddKeyword} className="flex gap-2">
+                  <Input
+                    value={newKeyword}
+                    onChange={(e) => setNewKeyword(e.target.value)}
+                    placeholder="e.g. coding"
+                    className="h-9 border-zinc-800 bg-zinc-900 text-sm text-white placeholder:text-zinc-500"
+                  />
+                  <Button
+                    type="submit"
+                    className="h-9 bg-white text-zinc-950 hover:bg-zinc-200"
+                  >
+                    Add
+                  </Button>
+                </form>
+
+                <div className="flex flex-col gap-1">
+                  {Object.keys(keywordApps).length === 0 ? (
+                    <p className="rounded-md border border-dashed border-zinc-800 p-3 text-xs text-zinc-400">
+                      Add a keyword to assign apps.
+                    </p>
+                  ) : (
+                    Object.keys(keywordApps).map((kw) => (
+                      <button
+                        key={kw}
+                        type="button"
+                        onClick={() => setActiveKeyword(kw)}
+                        className={cn(
+                          "flex items-center justify-between rounded-md border px-3 py-2 text-left text-sm transition-colors",
+                          activeKeyword === kw
+                            ? "border-white bg-zinc-900 text-white"
+                            : "border-zinc-800 bg-zinc-950 text-zinc-400 hover:border-zinc-700 hover:text-zinc-200"
+                        )}
+                      >
+                        <span className="truncate font-medium">{kw}</span>
+                        <span className="ml-2 text-xs text-zinc-400 tabular-nums">
+                          {(keywordApps[kw] || []).length}
+                        </span>
+                      </button>
+                    ))
+                  )}
                 </div>
               </div>
-            ))}
-          </div>
 
-          {/* Tab 1: Live Hardware Diagnostics */}
-          <TabsContent value="diagnostics" className="flex flex-col gap-3 p-5">
-            <div className="grid grid-cols-1 gap-2.5 sm:grid-cols-2">
-              <Card>
-                <CardHeader>
-                  <CardTitle>PROCESSOR / CPU</CardTitle>
-                </CardHeader>
-                <CardContent className="flex flex-col gap-2 p-3">
-                  <div className="flex items-baseline gap-1.5 tabular-nums">
-                    <span className="text-[22px] font-semibold leading-none text-foreground">
-                      {telemetry.cpuPercent.toFixed(1)}
-                    </span>
-                    <span className="text-[10px] uppercase text-[var(--hud-ink-muted)]">
-                      % LOAD
-                    </span>
-                  </div>
-                  <Progress value={telemetry.cpuPercent} />
-                  <div className="text-[10px] text-[var(--hud-ink-muted)] tabular-nums">
-                    {telemetry.cpuCores} LOGICAL CORES // {telemetry.cpuFreqMhz} MHZ
-                  </div>
-                </CardContent>
-              </Card>
-
-              <Card>
-                <CardHeader>
-                  <CardTitle>SYSTEM MEMORY / RAM</CardTitle>
-                </CardHeader>
-                <CardContent className="flex flex-col gap-2 p-3">
-                  <div className="flex items-baseline gap-1.5 tabular-nums">
-                    <span className="text-[22px] font-semibold leading-none text-foreground">
-                      {telemetry.ramUsedGb.toFixed(2)}
-                    </span>
-                    <span className="text-[10px] uppercase text-[var(--hud-ink-muted)]">
-                      / {telemetry.ramTotalGb.toFixed(1)} GB
-                    </span>
-                  </div>
-                  <Progress value={telemetry.ramPercent} />
-                  <div className="text-[10px] text-[var(--hud-ink-muted)] tabular-nums">
-                    ALLOCATION: {telemetry.ramPercent.toFixed(1)}%
-                  </div>
-                </CardContent>
-              </Card>
-
-              <Card>
-                <CardHeader className="flex-row items-center justify-between">
-                  <CardTitle>GPU ACCELERATOR &amp; VRAM</CardTitle>
+              <div className="flex flex-col gap-3 rounded-md border border-zinc-800 bg-zinc-900/40 p-3">
+                <div className="flex items-center justify-between gap-2">
+                  <span className="text-sm font-medium text-white">
+                    {activeKeyword
+                      ? `Apps for "${activeKeyword}"`
+                      : "Select a keyword"}
+                  </span>
                   <Button
                     type="button"
                     variant="outline"
                     size="sm"
-                    className="h-6 px-2 text-[9px]"
-                    onClick={onUnloadVram}
+                    className="border-zinc-700 bg-zinc-900 text-zinc-200 hover:bg-zinc-800"
+                    onClick={() => onRequestApps?.()}
                   >
-                    FLUSH VRAM
+                    Rescan
                   </Button>
-                </CardHeader>
-                <CardContent className="flex flex-col gap-2 p-3">
-                  <div className="flex items-baseline gap-1.5 tabular-nums">
-                    <span className="text-[22px] font-semibold leading-none text-primary">
-                      {telemetry.gpuPercent !== null
-                        ? telemetry.gpuPercent.toFixed(0)
-                        : "--"}
-                    </span>
-                    <span className="text-[10px] uppercase text-[var(--hud-ink-muted)]">
-                      % UTIL
-                    </span>
-                  </div>
-                  <Progress value={vramPct} />
-                  <div className="text-[10px] text-[var(--hud-ink-muted)] tabular-nums">
-                    {telemetry.gpuName} //{" "}
-                    {telemetry.vramUsedGb !== null && telemetry.vramTotalGb !== null
-                      ? `${telemetry.vramUsedGb.toFixed(2)} / ${telemetry.vramTotalGb.toFixed(1)} GB VRAM`
-                      : "NO NVIDIA-SMI"}
-                  </div>
-                </CardContent>
-              </Card>
-
-              <Card>
-                <CardHeader>
-                  <CardTitle>STORAGE &amp; POWER</CardTitle>
-                </CardHeader>
-                <CardContent className="flex flex-col gap-2 p-3">
-                  <div className="flex items-baseline gap-1.5 tabular-nums">
-                    <span className="text-[22px] font-semibold leading-none text-foreground">
-                      {telemetry.diskUsedGb.toFixed(0)}
-                    </span>
-                    <span className="text-[10px] uppercase text-[var(--hud-ink-muted)]">
-                      / {telemetry.diskTotalGb.toFixed(0)} GB
-                    </span>
-                  </div>
-                  <Progress value={telemetry.diskPercent} />
-                  <div className="text-[10px] text-[var(--hud-ink-muted)] tabular-nums">
-                    DISK {telemetry.diskPercent.toFixed(1)}% //{" "}
-                    {telemetry.batteryPercent !== null
-                      ? `BAT ${telemetry.batteryPercent}% (${telemetry.powerPlugged ? "AC" : "DC"})`
-                      : "AC DESKTOP"}
-                  </div>
-                </CardContent>
-              </Card>
-            </div>
-
-            <Card>
-              <CardContent className="grid grid-cols-1 gap-2.5 p-3 text-[11px] sm:grid-cols-3">
-                <div className="flex flex-col gap-1">
-                  <span className="text-[9px] uppercase tracking-[0.12em] text-[var(--hud-ink-muted)]">
-                    LOCAL BRAIN (OLLAMA)
-                  </span>
-                  <div className="flex items-center gap-2 font-semibold text-foreground tabular-nums">
-                    <span>{telemetry.ollamaModel}</span>
-                    <Badge variant={telemetry.ollamaOnline ? "ok" : "warn"}>
-                      {telemetry.ollamaOnline ? "ONLINE" : "STANDBY"}
-                    </Badge>
-                  </div>
                 </div>
-                <div className="flex flex-col gap-1">
-                  <span className="text-[9px] uppercase tracking-[0.12em] text-[var(--hud-ink-muted)]">
-                    WEBSOCKET ENDPOINT
-                  </span>
-                  <span className="truncate text-foreground tabular-nums">
-                    {wsUrl}
-                  </span>
-                </div>
-                <div className="flex flex-col gap-1">
-                  <span className="text-[9px] uppercase tracking-[0.12em] text-[var(--hud-ink-muted)]">
-                    LAST TELEMETRY TICK
-                  </span>
-                  <span className="text-foreground tabular-nums">
-                    {telemetry.timestamp}
-                  </span>
-                </div>
-              </CardContent>
-            </Card>
-          </TabsContent>
 
-          {/* Tab 2: Mode-Specific Configuration */}
-          <TabsContent value="modes" className="p-5">
-            <FieldGroup>
-              <FieldSet>
-                <FieldLegend>CORE PARAMETERS</FieldLegend>
-                <div className="grid grid-cols-1 gap-3 sm:grid-cols-3">
-                  <Field>
-                    <FieldLabel htmlFor="cfg-address-as">ADDRESS AS</FieldLabel>
-                    <Input
-                      id="cfg-address-as"
-                      value={draft.address_as}
-                      onChange={(e) =>
-                        setDraft({ ...draft, address_as: e.target.value })
-                      }
-                    />
-                  </Field>
-
-                  <Field>
-                    <FieldLabel htmlFor="cfg-ollama-model">
-                      OLLAMA MODEL
-                    </FieldLabel>
-                    <Input
-                      id="cfg-ollama-model"
-                      value={draft.ollama_model}
-                      onChange={(e) =>
-                        setDraft({ ...draft, ollama_model: e.target.value })
-                      }
-                    />
-                  </Field>
-
-                  <div className="flex flex-col justify-between gap-2">
-                    <Field orientation="horizontal">
-                      <FieldLabel htmlFor="cfg-reticle">CAD RETICLE</FieldLabel>
-                      <Switch
-                        id="cfg-reticle"
-                        checked={draft.show_reticle}
-                        onCheckedChange={(checked) =>
-                          setDraft({ ...draft, show_reticle: checked })
-                        }
-                      />
-                    </Field>
-                    <Field orientation="horizontal">
-                      <FieldLabel htmlFor="cfg-brackets">L-BRACKETS</FieldLabel>
-                      <Switch
-                        id="cfg-brackets"
-                        checked={draft.show_brackets}
-                        onCheckedChange={(checked) =>
-                          setDraft({ ...draft, show_brackets: checked })
-                        }
-                      />
-                    </Field>
-                  </div>
-                </div>
-              </FieldSet>
-
-              <FieldSet>
-                <FieldLegend className="text-[#FDA481]">
-                  GAMING · CRIMSON EMBER
-                </FieldLegend>
-                <Field orientation="horizontal">
-                  <div>
-                    <FieldLabel htmlFor="cfg-unload-vram">
-                      UNLOAD OLLAMA VRAM ON SWITCH
-                    </FieldLabel>
-                    <FieldDescription>
-                      Frees GPU memory immediately when entering Gaming mode.
-                    </FieldDescription>
-                  </div>
-                  <Switch
-                    id="cfg-unload-vram"
-                    checked={Boolean(draft.modes.Gaming.unload_vram)}
-                    onCheckedChange={(checked) =>
-                      setDraft({
-                        ...draft,
-                        modes: {
-                          ...draft.modes,
-                          Gaming: {
-                            ...draft.modes.Gaming,
-                            unload_vram: checked,
-                          },
-                        },
-                      })
-                    }
-                  />
-                </Field>
-
-                <Field>
-                  <FieldLabel htmlFor="cfg-game-exe">
-                    TARGET GAME EXECUTABLE PATH
-                  </FieldLabel>
+                <div className="relative">
+                  <Search className="pointer-events-none absolute left-3 top-2.5 h-4 w-4 text-zinc-500" />
                   <Input
-                    id="cfg-game-exe"
-                    value={draft.modes.Gaming.current_game || ""}
-                    onChange={(e) =>
-                      setDraft({
-                        ...draft,
-                        modes: {
-                          ...draft.modes,
-                          Gaming: {
-                            ...draft.modes.Gaming,
-                            current_game: e.target.value,
-                          },
-                        },
-                      })
-                    }
-                    placeholder="D:/Games/.../game.exe"
+                    value={search}
+                    onChange={(e) => setSearch(e.target.value)}
+                    placeholder="Search installed apps..."
+                    className="h-9 border-zinc-800 bg-zinc-950 pl-9 text-sm text-white placeholder:text-zinc-500"
                   />
-                </Field>
-              </FieldSet>
+                </div>
 
-              <FieldSet>
-                <FieldLegend className="text-foreground">
-                  PRODUCTIVITY · EDITORIAL MONO
-                </FieldLegend>
-                <Field>
-                  <FieldLabel>AUTO-LAUNCH APPLICATION LIST</FieldLabel>
-                  <div className="flex flex-wrap gap-1.5">
-                    {draft.modes.Productivity.apps.map((app) => (
-                      <Badge key={app} variant="muted" className="gap-1.5 py-1">
-                        <span>{app}</span>
-                        <button
-                          type="button"
-                          onClick={() => removeProductivityApp(app)}
-                          className="text-[var(--hud-ink-muted)] hover:text-status-crit"
-                          aria-label={`Remove ${app}`}
+                <div className="max-h-72 divide-y divide-zinc-800/80 overflow-y-auto rounded-md border border-zinc-800 bg-zinc-950">
+                  {filteredApps.length === 0 ? (
+                    <div className="p-4 text-center text-sm text-zinc-400">
+                      No apps found. Click Rescan if bridge is running.
+                    </div>
+                  ) : (
+                    filteredApps.map((app) => {
+                      const checked = selectedTargets.includes(app.target);
+                      return (
+                        <label
+                          key={app.target}
+                          className="flex cursor-pointer items-center justify-between gap-3 px-3.5 py-2.5 hover:bg-zinc-900/70"
                         >
-                          <Trash2 className="size-3" />
-                        </button>
-                      </Badge>
-                    ))}
-                    {draft.modes.Productivity.apps.length === 0 && (
-                      <FieldDescription>
-                        NO APPLICATIONS CONFIGURED
-                      </FieldDescription>
-                    )}
-                  </div>
-                  <InputGroup>
-                    <InputGroupInput
-                      value={newAppInput}
-                      onChange={(e) => setNewAppInput(e.target.value)}
-                      placeholder="Add app command or shortcut (e.g. code, github)"
-                      onKeyDown={(e) => {
-                        if (e.key === "Enter") {
-                          e.preventDefault();
-                          addProductivityApp();
-                        }
-                      }}
-                    />
-                    <InputGroupAddon align="inline-end" className="p-0">
-                      <InputGroupButton
-                        type="button"
-                        variant="secondary"
-                        onClick={addProductivityApp}
-                      >
-                        <Plus data-icon="inline-start" />
-                        <span>ADD</span>
-                      </InputGroupButton>
-                    </InputGroupAddon>
-                  </InputGroup>
-                </Field>
-              </FieldSet>
+                          <div className="flex min-w-0 items-center gap-3">
+                            <span className="flex h-8 w-8 shrink-0 items-center justify-center rounded border border-zinc-800 bg-zinc-900 text-zinc-200">
+                              <AppWindow className="h-4 w-4" />
+                            </span>
+                            <div className="min-w-0">
+                              <div className="truncate text-sm font-medium text-white">
+                                {app.name}
+                              </div>
+                              <div className="truncate text-xs text-zinc-500">
+                                {app.target}
+                              </div>
+                            </div>
+                          </div>
+                          <Switch
+                            checked={checked}
+                            disabled={!activeKeyword}
+                            onCheckedChange={(val) =>
+                              handleToggleApp(app.target, Boolean(val))
+                            }
+                          />
+                        </label>
+                      );
+                    })
+                  )}
+                </div>
+              </div>
+            </div>
+          )}
 
-              <FieldSet>
-                <FieldLegend className="text-[#C48CB3]">
-                  BATLA · DUSK ORCHID
-                </FieldLegend>
-                <Field>
-                  <FieldLabel htmlFor="cfg-batla-quote">
-                    GATEKEEPER UNLOCK QUOTE
-                  </FieldLabel>
+          {tab === "personal" && (
+            <div className="space-y-4 text-sm">
+              <div className="grid gap-3 rounded-md border border-zinc-800 bg-zinc-900/40 p-4 md:grid-cols-2">
+                <div>
+                  <label className="mb-1.5 block text-xs text-zinc-400">
+                    How may I address you?
+                  </label>
                   <Input
-                    id="cfg-batla-quote"
-                    value={draft.batla_quote}
-                    onChange={(e) =>
-                      setDraft({ ...draft, batla_quote: e.target.value })
-                    }
+                    value={addressAs}
+                    onChange={(e) => setAddressAs(e.target.value)}
+                    className="h-9 border-zinc-800 bg-zinc-950 text-white"
                   />
-                </Field>
-              </FieldSet>
+                </div>
+                <div>
+                  <label className="mb-1.5 block text-xs text-zinc-400">
+                    Local Model Tag
+                  </label>
+                  <Input
+                    value={ollamaModel}
+                    onChange={(e) => setOllamaModel(e.target.value)}
+                    className="h-9 border-zinc-800 bg-zinc-950 text-white"
+                  />
+                </div>
+                <div className="md:col-span-2">
+                  <label className="mb-1.5 block text-xs text-zinc-400">
+                    How should I talk and act with you?
+                  </label>
+                  <Input
+                    value={personaTone}
+                    onChange={(e) => setPersonaTone(e.target.value)}
+                    className="h-9 border-zinc-800 bg-zinc-950 text-white"
+                  />
+                </div>
+                <div className="md:col-span-2">
+                  <label className="mb-1.5 block text-xs text-zinc-400">
+                    Welcome Template
+                  </label>
+                  <Input
+                    value={welcomeTemplate}
+                    onChange={(e) => setWelcomeTemplate(e.target.value)}
+                    className="h-9 border-zinc-800 bg-zinc-950 text-white"
+                  />
+                </div>
+              </div>
 
-              <div className="flex justify-end gap-2 pt-1">
+              <div className="flex items-center justify-between rounded-md border border-zinc-800 bg-zinc-900/40 p-4">
+                <div>
+                  <div className="font-medium text-white">Voice Output</div>
+                  <div className="text-xs text-zinc-400">
+                    Speak or mute replies.
+                  </div>
+                </div>
+                <div className="flex gap-1.5">
+                  {["Speak", "Silent"].map((m) => (
+                    <button
+                      key={m}
+                      type="button"
+                      onClick={() => setChatSpeakMode(m)}
+                      className={cn(
+                        "rounded-md border px-3 py-1.5 text-xs font-medium",
+                        chatSpeakMode === m
+                          ? "border-white bg-white text-zinc-950"
+                          : "border-zinc-800 bg-zinc-950 text-zinc-400 hover:text-white"
+                      )}
+                    >
+                      {m}
+                    </button>
+                  ))}
+                </div>
+              </div>
+
+              <div className="divide-y divide-zinc-800/80 rounded-md border border-zinc-800 bg-zinc-900/40">
+                {[
+                  {
+                    label: "Remember & greet with last session context",
+                    checked: introEnabled,
+                    onChange: setIntroEnabled,
+                  },
+                  {
+                    label: "Enable ideology & proactive next-step ideas",
+                    checked: ideologyEnabled && proactiveIdeas,
+                    onChange: (v: boolean) => {
+                      setIdeologyEnabled(v);
+                      setProactiveIdeas(v);
+                    },
+                  },
+                  {
+                    label: "Sound cues on mode & action events",
+                    checked: soundEffects,
+                    onChange: setSoundEffects,
+                  },
+                  {
+                    label: "Outer HUD reticle ring",
+                    checked: showReticle,
+                    onChange: setShowReticle,
+                  },
+                  {
+                    label: "Corner frame brackets",
+                    checked: showBrackets,
+                    onChange: setShowBrackets,
+                  },
+                  {
+                    label: "Listen again automatically after speaking",
+                    checked: autoListenAfterReply,
+                    onChange: setAutoListenAfterReply,
+                  },
+                ].map((row) => (
+                  <label
+                    key={row.label}
+                    className="flex cursor-pointer items-center justify-between px-4 py-3"
+                  >
+                    <span className="text-white">{row.label}</span>
+                    <Switch
+                      checked={row.checked}
+                      onCheckedChange={(v) => row.onChange(Boolean(v))}
+                    />
+                  </label>
+                ))}
+              </div>
+            </div>
+          )}
+
+          {tab === "modes" && (
+            <div className="space-y-4 text-sm">
+              <div className="flex flex-wrap items-center justify-between gap-2 rounded-md border border-zinc-800 bg-zinc-900/40 p-3">
+                <div className="flex flex-wrap gap-1.5">
+                  {MODE_NAMES.map((mode) => (
+                    <button
+                      key={mode}
+                      type="button"
+                      onClick={() => setEditingMode(mode)}
+                      className={cn(
+                        "rounded-md border px-3 py-1.5 text-xs font-medium",
+                        editingMode === mode
+                          ? "border-white bg-white text-zinc-950"
+                          : "border-zinc-800 bg-zinc-950 text-zinc-400 hover:text-white"
+                      )}
+                    >
+                      {mode}
+                    </button>
+                  ))}
+                </div>
                 <Button
                   type="button"
                   variant="outline"
-                  onClick={() => onOpenChange(false)}
+                  size="sm"
+                  className="border-zinc-700 bg-zinc-900 text-white"
+                  onClick={() => setActiveMode(editingMode)}
                 >
-                  CANCEL
-                </Button>
-                <Button
-                  type="button"
-                  variant="outline"
-                  className="border-primary bg-panel-elevated text-primary hover:bg-primary hover:text-primary-foreground"
-                  onClick={handleSave}
-                >
-                  SAVE CONFIG
+                  {activeMode === editingMode ? "Active Mode" : "Set Active"}
                 </Button>
               </div>
-            </FieldGroup>
-          </TabsContent>
-        </Tabs>
-      </DialogContent>
-    </Dialog>
+
+              <div className="space-y-3 rounded-md border border-zinc-800 bg-zinc-900/40 p-4">
+                <div className="grid gap-3 md:grid-cols-2">
+                  <div>
+                    <label className="mb-1.5 block text-xs text-zinc-400">
+                      Game Executable (.exe) for {editingMode}
+                    </label>
+                    <Input
+                      value={currentModeCfg.current_game ?? ""}
+                      onChange={(e) =>
+                        updateModeField("current_game", e.target.value)
+                      }
+                      placeholder="D:/Games/.../game.exe"
+                      className="h-9 border-zinc-800 bg-zinc-950 text-white"
+                    />
+                  </div>
+                  <div>
+                    <label className="mb-1.5 block text-xs text-zinc-400">
+                      Mode Accent Color (Hex)
+                    </label>
+                    <Input
+                      value={currentModeCfg.color ?? "#00E5FF"}
+                      onChange={(e) => updateModeField("color", e.target.value)}
+                      className="h-9 border-zinc-800 bg-zinc-950 text-white"
+                    />
+                  </div>
+                </div>
+
+                <label className="flex cursor-pointer items-center justify-between rounded-md border border-zinc-800 bg-zinc-950 px-3.5 py-2.5">
+                  <span className="text-white">
+                    Free GPU VRAM when entering {editingMode} Mode
+                  </span>
+                  <Switch
+                    checked={Boolean(currentModeCfg.unload_vram)}
+                    onCheckedChange={(v) =>
+                      updateModeField("unload_vram", Boolean(v))
+                    }
+                  />
+                </label>
+
+                <div>
+                  <label className="mb-1.5 block text-xs text-zinc-400">
+                    Apps to Launch in This Mode (comma-separated)
+                  </label>
+                  <Input
+                    value={(currentModeCfg.apps || []).join(", ")}
+                    onChange={(e) =>
+                      updateModeField(
+                        "apps",
+                        e.target.value
+                          .split(",")
+                          .map((s) => s.trim())
+                          .filter(Boolean)
+                      )
+                    }
+                    placeholder="code, steam"
+                    className="h-9 border-zinc-800 bg-zinc-950 text-white"
+                  />
+                </div>
+
+                <div>
+                  <label className="mb-1.5 block text-xs text-zinc-400">
+                    Prompt Modifier
+                  </label>
+                  <Input
+                    value={currentModeCfg.prompt_modifier ?? ""}
+                    onChange={(e) =>
+                      updateModeField("prompt_modifier", e.target.value)
+                    }
+                    className="h-9 border-zinc-800 bg-zinc-950 text-white"
+                  />
+                </div>
+
+                {editingMode === "Batla" && (
+                  <div>
+                    <label className="mb-1.5 block text-xs text-zinc-400">
+                      Batla Quote
+                    </label>
+                    <Input
+                      value={batlaQuote}
+                      onChange={(e) => setBatlaQuote(e.target.value)}
+                      className="h-9 border-zinc-800 bg-zinc-950 text-white"
+                    />
+                  </div>
+                )}
+              </div>
+            </div>
+          )}
+
+          {tab === "system" && (
+            <div className="space-y-4 text-sm">
+              <div className="grid grid-cols-2 gap-3 rounded-md border border-zinc-800 bg-zinc-900/40 p-4 tabular-nums">
+                <div>
+                  <div className="text-xs text-zinc-400">CPU</div>
+                  <div className="text-base font-semibold text-white">
+                    {telemetry.cpuPercent.toFixed(0)}%
+                  </div>
+                </div>
+                <div>
+                  <div className="text-xs text-zinc-400">RAM</div>
+                  <div className="text-base font-semibold text-white">
+                    {telemetry.ramUsedGb.toFixed(1)} /{" "}
+                    {telemetry.ramTotalGb.toFixed(0)} GB
+                  </div>
+                </div>
+                <div>
+                  <div className="text-xs text-zinc-400">GPU</div>
+                  <div className="text-base font-semibold text-white">
+                    {telemetry.gpuName}
+                  </div>
+                </div>
+                <div>
+                  <div className="text-xs text-zinc-400">Model</div>
+                  <div className="text-base font-semibold text-white">
+                    {telemetry.ollamaModel}
+                  </div>
+                </div>
+              </div>
+
+              <div className="flex items-center justify-between rounded-md border border-zinc-800 p-4">
+                <div>
+                  <div className="font-medium text-white">Unload VRAM</div>
+                  <div className="text-xs text-zinc-400">
+                    Free local Ollama model memory before heavy tasks.
+                  </div>
+                </div>
+                <Button
+                  type="button"
+                  variant="outline"
+                  className="border-zinc-700 bg-zinc-900 text-white hover:bg-zinc-800"
+                  onClick={onUnloadVram}
+                >
+                  Unload
+                </Button>
+              </div>
+
+              <div className="space-y-3 rounded-md border border-zinc-800 bg-zinc-900/40 p-4">
+                <label className="flex cursor-pointer items-center justify-between">
+                  <span className="font-medium text-white">
+                    Developer Mode Unlocked
+                  </span>
+                  <Switch
+                    checked={devUnlocked}
+                    onCheckedChange={(v) => setDevUnlocked(Boolean(v))}
+                  />
+                </label>
+
+                <div className="grid gap-3 md:grid-cols-2">
+                  <div>
+                    <label className="mb-1.5 block text-xs text-zinc-400">
+                      Dev UI Theme
+                    </label>
+                    <Input
+                      value={devUiTheme}
+                      onChange={(e) => setDevUiTheme(e.target.value)}
+                      className="h-9 border-zinc-800 bg-zinc-950 text-white"
+                    />
+                  </div>
+                  <div>
+                    <label className="mb-1.5 block text-xs text-zinc-400">
+                      Dev Core Style
+                    </label>
+                    <Input
+                      value={devCoreStyle}
+                      onChange={(e) => setDevCoreStyle(e.target.value)}
+                      className="h-9 border-zinc-800 bg-zinc-950 text-white"
+                    />
+                  </div>
+                  <div>
+                    <label className="mb-1.5 block text-xs text-zinc-400">
+                      Dot Count
+                    </label>
+                    <Input
+                      type="number"
+                      value={devDotCount}
+                      onChange={(e) => setDevDotCount(Number(e.target.value))}
+                      className="h-9 border-zinc-800 bg-zinc-950 text-white"
+                    />
+                  </div>
+                  <div>
+                    <label className="mb-1.5 block text-xs text-zinc-400">
+                      Pulse Intensity
+                    </label>
+                    <Input
+                      type="number"
+                      step="0.05"
+                      value={devPulseIntensity}
+                      onChange={(e) =>
+                        setDevPulseIntensity(Number(e.target.value))
+                      }
+                      className="h-9 border-zinc-800 bg-zinc-950 text-white"
+                    />
+                  </div>
+                  <div>
+                    <label className="mb-1.5 block text-xs text-zinc-400">
+                      Explode Amount
+                    </label>
+                    <Input
+                      type="number"
+                      step="0.05"
+                      value={devExplodeAmount}
+                      onChange={(e) =>
+                        setDevExplodeAmount(Number(e.target.value))
+                      }
+                      className="h-9 border-zinc-800 bg-zinc-950 text-white"
+                    />
+                  </div>
+                </div>
+              </div>
+            </div>
+          )}
+        </div>
+
+        {/* Footer */}
+        <div className="flex items-center justify-end gap-2 border-t border-zinc-800 px-5 py-3">
+          <Button
+            type="button"
+            variant="ghost"
+            className="text-zinc-300 hover:bg-zinc-900 hover:text-white"
+            onClick={() => onOpenChange(false)}
+          >
+            Cancel
+          </Button>
+          <Button
+            type="button"
+            className="bg-white text-zinc-950 hover:bg-zinc-200"
+            onClick={handleSave}
+          >
+            Save Settings
+          </Button>
+        </div>
+      </div>
+    </div>
   );
 };

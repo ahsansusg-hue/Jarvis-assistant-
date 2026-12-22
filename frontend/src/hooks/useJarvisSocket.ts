@@ -145,6 +145,9 @@ export function useJarvisSocket({
     useState<TelemetryHistory>(INITIAL_HISTORY);
   const telemetryRef = useRef<SystemTelemetry>(INITIAL_TELEMETRY);
   telemetryRef.current = telemetry;
+  const [installedApps, setInstalledApps] = useState<
+  { id: string; name: string; target: string }[]
+>([]);
   const [logs, setLogs] = useState<LogEntry[]>(() => [
     makeLog("SYS", "HUD INITIALIZED (LOCAL STANDBY)"),
     makeLog("SYS", `TARGET SOCKET: ${DEFAULT_WS_URL}`),
@@ -301,7 +304,12 @@ export function useJarvisSocket({
         ws.onmessage = (event) => {
           if (disposed || wsRef.current !== ws) return;
           try {
-            const msg = JSON.parse(event.data) as WsInboundMessage;
+            const msg = JSON.parse(event.data) as
+              | WsInboundMessage
+              | (Omit<WsInboundMessage, "type"> & {
+                  type: "apps_list";
+                  apps?: { id: string; name: string; target: string }[];
+                });
             switch (msg.type) {
               case "init_state": {
                 if (msg.settings) setSettings(msg.settings);
@@ -326,6 +334,12 @@ export function useJarvisSocket({
                     msg.message || `MODE -> ${msg.activeMode.toUpperCase()}`,
                     msg.timestamp
                   );
+                }
+                break;
+              }
+              case "apps_list": {
+                if (Array.isArray(msg.apps)) {
+                  setInstalledApps(msg.apps);
                 }
                 break;
               }
@@ -464,7 +478,11 @@ export function useJarvisSocket({
     }, 1800);
     return () => window.clearInterval(timer);
   }, [connectionState, activeMode, settings.modes.Gaming.unload_vram, pushTelemetrySample]);
-
+  const requestApps = useCallback(() => {
+    if (wsRef.current?.readyState === WebSocket.OPEN) {
+      wsRef.current.send(JSON.stringify({ type: "list_apps" }));
+    }
+  }, []);
   const switchMode = useCallback(
     (nextMode: JarvisMode) => {
       const now = Date.now();
@@ -679,6 +697,7 @@ export function useJarvisSocket({
     wsUrl: DEFAULT_WS_URL,
     settings,
     tasks,
+    installedApps,
     telemetry,
     telemetryHistory,
     logs,
@@ -690,6 +709,7 @@ export function useJarvisSocket({
     targetDevice,
     setTargetDevice,
     switchMode,
+    requestApps,
     toggleMic,
     updateSettings,
     toggleTaskStatus,

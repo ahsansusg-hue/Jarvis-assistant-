@@ -19,6 +19,7 @@ from datetime import datetime
 from typing import Any, Dict, List, Optional, Set
 
 import psutil
+import traceback
 import uvicorn
 from fastapi import FastAPI, HTTPException, WebSocket, WebSocketDisconnect
 from fastapi.middleware.cors import CORSMiddleware
@@ -39,7 +40,49 @@ try:
     from jarvis_speaker import JarvisSpeaker
 except Exception:
     JarvisSpeaker = None  # type: ignore[assignment,misc]
+import glob
+import os
+import psutil
 
+
+def list_installed_apps() -> list[dict]:
+    roots = [
+        os.path.expandvars(r"%APPDATA%\Microsoft\Windows\Start Menu\Programs"),
+        os.path.expandvars(r"%PROGRAMDATA%\Microsoft\Windows\Start Menu\Programs"),
+    ]
+    seen: dict[str, dict] = {}
+    for root in roots:
+        if not os.path.isdir(root):
+            continue
+        for path in glob.glob(os.path.join(root, "**", "*"), recursive=True):
+            ext = os.path.splitext(path)[1].lower()
+            if ext not in {".lnk", ".exe"}:
+                continue
+            name = os.path.splitext(os.path.basename(path))[0].strip()
+            if not name or any(skip in name.lower() for skip in ("uninstall", "readme", "help")):
+                continue
+            key = name.lower()
+            if key not in seen:
+                seen[key] = {
+                    "id": key.replace(" ", "-"),
+                    "name": name,
+                    "target": path,
+                }
+    return sorted(seen.values(), key=lambda item: item["name"].lower())
+
+
+def _is_process_running(target: str) -> bool:
+    stem = os.path.splitext(os.path.basename(target))[0].lower()
+    if not stem:
+        return False
+    for proc in psutil.process_iter(["name"]):
+        try:
+            pname = (proc.info.get("name") or "").lower()
+            if pname == f"{stem}.exe" or pname == stem:
+                return True
+        except (psutil.NoSuchProcess, psutil.AccessDenied):
+            continue
+    return False
 
 def now_hms() -> str:
     return datetime.now().strftime("%H:%M:%S")
@@ -281,6 +324,21 @@ class JarvisBridgeRuntime:
             return "Empty command ignored."
 
         lower = clean.lower()
+        keyword_apps = self.config.settings.get("keyword_apps") or {}
+        matched_key = next((k for k in keyword_apps if k.lower() == lower or lower == f"open {k.lower()}" or lower == f"launch {k.lower()}"), None)
+        if matched_key:
+            targets = keyword_apps.get(matched_key) or []
+            launched, skipped = [], []
+            for target in targets:
+                if _is_process_running(target):
+                    skipped.append(os.path.basename(target))
+                    continue
+                res_item = self.mode_engine.launch_target(target)
+                launched.append(res_item)
+            summary = f"[{matched_key}] " + " | ".join(launched + [f"already running: {s}" for s in skipped])
+            self.emit_log("JRV", summary.strip())
+            self.speak_async(f"Launching {matched_key}, Boss.")
+            return summary
 
         # Target-aware phone/mobile routing stub
         if (
@@ -601,16 +659,26 @@ async def websocket_endpoint(websocket: WebSocket) -> None:
 
         while True:
             raw = await websocket.receive_text()
-            msg = json.loads(raw)
-            msg_type = msg.get("type")
+            payload = json.loads(raw)
+            if isinstance(payload, str):
+                payload = json.loads(payload)
+            if not isinstance(payload, dict):
+                continue
+            msg_type = payload.get("type")
 
+            if msg_type == "list_apps":
+                await websocket.send_text(json.dumps({
+                    "type": "apps_list",
+                    "apps": list_installed_apps(),
+                }))
+                continue
             if msg_type == "command":
-                text = str(msg.get("text", "")).strip()
-                origin = str(msg.get("origin", "pc")).lower()
+                text = str(payload.get("text", "")).strip()
+                origin = str(payload.get("origin", "pc")).lower()
                 if origin not in ("pc", "mobile"):
                     origin = "pc"
-                device_id = str(msg.get("deviceId", ""))
-                target = str(msg.get("target", "auto")).lower()
+                device_id = str(payload.get("deviceId", ""))
+                target = str(payload.get("target", "auto")).lower()
                 if text:
                     threading.Thread(
                         target=runtime.execute_command,
@@ -619,7 +687,7 @@ async def websocket_endpoint(websocket: WebSocket) -> None:
                     ).start()
 
             elif msg_type == "set_mode":
-                mode_name = str(msg.get("mode", "Normal"))
+                mode_name = str(payload.get("mode", "Normal"))
                 prev_mode = runtime.config.settings.get("active_mode", "Normal")
                 res = await asyncio.to_thread(
                     runtime.mode_engine.activate_mode, mode_name, False
@@ -636,7 +704,7 @@ async def websocket_endpoint(websocket: WebSocket) -> None:
                     )
 
             elif msg_type == "toggle_mic":
-                enabled = bool(msg.get("enabled", False))
+                enabled = bool(payload.get("enabled", False))
                 runtime.set_mic_enabled(enabled)
 
             elif msg_type == "unload_vram":
@@ -645,15 +713,15 @@ async def websocket_endpoint(websocket: WebSocket) -> None:
                 runtime.speak_async(res)
 
             elif msg_type == "task_action":
-                action = msg.get("action")
+                action = payload.get("action")
                 tasks = runtime.task_engine.list_tasks()
                 info = ""
                 if action == "add":
-                    title = str(msg.get("title", "")).strip()
+                    title = str(payload.get("title", "")).strip()
                     if title:
                         info = runtime.task_engine.add_task(title)
                 elif action == "toggle":
-                    tid = int(msg.get("taskId", -1))
+                    tid = int(payload.get("taskId", -1))
                     for t in tasks:
                         if int(t.get("id", -1)) == tid:
                             t["status"] = (
@@ -663,7 +731,7 @@ async def websocket_endpoint(websocket: WebSocket) -> None:
                             info = f"Task #{tid} marked {t['status']}."
                             break
                 elif action == "delete":
-                    tid = int(msg.get("taskId", -1))
+                    tid = int(payload.get("taskId", -1))
                     info = runtime.task_engine.delete_task(tid)
 
                 await runtime.broadcast(
@@ -676,7 +744,7 @@ async def websocket_endpoint(websocket: WebSocket) -> None:
                 )
 
             elif msg_type == "update_settings":
-                new_cfg = msg.get("settings")
+                new_cfg = payload.get("settings")
                 if isinstance(new_cfg, dict):
                     runtime.config.settings.update(new_cfg)
                     runtime.config.save_settings()
@@ -695,6 +763,7 @@ async def websocket_endpoint(websocket: WebSocket) -> None:
     except WebSocketDisconnect:
         runtime.clients.discard(websocket)
     except Exception as exc:
+        traceback.print_exc()
         runtime.clients.discard(websocket)
         print(f"[BRIDGE] WebSocket error: {exc}")
 

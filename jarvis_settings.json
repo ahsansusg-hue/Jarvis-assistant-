@@ -1,6 +1,6 @@
 {
   "address_as": "Boss",
-  "active_mode": "Gaming",
+  "active_mode": "Productivity",
   "chat_speak_mode": "Speak",
   "sound_effects": true,
   "show_reticle": true,
@@ -27,9 +27,9 @@
     "Normal": {
       "color": "#00E5FF",
       "apps": [],
-      "prompt_modifier": "Respond clearly, concisely, and helpfully.",
       "current_game": "",
-      "unload_vram": true
+      "unload_vram": true,
+      "prompt_modifier": "Respond clearly, concisely, and helpfully."
     },
     "Gaming": {
       "color": "#FF7A00",
@@ -43,11 +43,15 @@
       "apps": [
         "code"
       ],
+      "current_game": "",
+      "unload_vram": false,
       "prompt_modifier": "Maximize precision, structure, and actionable engineering depth for productivity tasks."
     },
     "Batla": {
       "color": "#B829FF",
       "apps": [],
+      "current_game": "",
+      "unload_vram": false,
       "prompt_modifier": "Playful cursed gatekeeper mode."
     }
   },
@@ -59,5 +63,11 @@
       "youtube"
     ]
   },
-  "dev_core_style": "arc_reactor"
+  "dev_core_style": "arc_reactor",
+  "keyword_apps": {
+    "coding": [
+      "C:\\Users\\DELL\\AppData\\Roaming\\Microsoft\\Windows\\Start Menu\\Programs\\Visual Studio Code.lnk",
+      "C:\\Users\\DELL\\AppData\\Roaming\\Microsoft\\Windows\\Start Menu\\Programs\\Antigravity.lnk"
+    ]
+  }
 }
