@@ -152,16 +152,31 @@ const HudWorkspace: React.FC = () => {
         onTogglePanel={() => setPanelOpen((prev) => !prev)}
       />
 
+      {/* Right above <main> in HudWorkspace (or inside TopNavBar) */}
+<div className="flex items-center justify-between border-b border-zinc-800/80 bg-black px-4 py-2">
+  <span className="font-mono text-[11px] uppercase tracking-[0.14em] text-zinc-400">
+    J.A.R.V.I.S. · {mode}
+  </span>
+  <span
+    className={cn(
+      "seedance-status-pill",
+      connectionState !== "connected" &&
+        "border-zinc-800 bg-zinc-950 text-zinc-400"
+    )}
+  >
+    {connectionState === "connected" ? "AVAILABLE" : connectionState.toUpperCase()}
+  </span>
+</div>
       {/* Responsive Split Workspace:
           Desktop (lg+): 70% CAD Viewport / 30% Telemetry & Command Panel
           Mobile/Tablet (<lg): Stacked CAD Viewport above collapsible Telemetry Panel */}
       <main className="flex min-h-0 flex-1 flex-col overflow-hidden lg:flex-row">
-        <section
-          className={cn(
-            "min-h-[40vh] min-w-0 flex-1 p-1.5 sm:p-2",
-            panelOpen ? "lg:h-full lg:w-[70%]" : "h-full w-full"
-          )}
-        >
+            <section
+            className={cn(
+              "min-h-[40vh] min-w-0 flex-1 p-1.5 sm:p-2 seedance-reveal hud-theme-transition",
+              panelOpen ? "lg:h-full lg:w-[70%]" : "h-full w-full"
+            )}
+          >
           <CadCoreViewport
             coreGeometry={coreGeometry}
             stackState={stackState}
@@ -179,7 +194,7 @@ const HudWorkspace: React.FC = () => {
         </section>
 
         {panelOpen && (
-          <section className="max-h-[55vh] min-h-0 w-full shrink-0 overflow-y-auto lg:h-full lg:max-h-none lg:w-[30%] lg:min-w-[320px] lg:max-w-[480px] lg:overflow-hidden">
+          <section className="max-h-[55vh] min-h-0 w-full shrink-0 overflow-y-auto seedance-reveal hud-theme-transition lg:h-full lg:max-h-none lg:w-[30%] lg:min-w-[320px] lg:max-w-[480px] lg:overflow-hidden">
             <TelemetryCommandPanel
               telemetry={telemetry}
               telemetryHistory={telemetryHistory}

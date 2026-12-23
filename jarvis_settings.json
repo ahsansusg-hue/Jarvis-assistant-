@@ -1,6 +1,6 @@
 {
   "address_as": "Boss",
-  "active_mode": "Productivity",
+  "active_mode": "Normal",
   "chat_speak_mode": "Speak",
   "sound_effects": true,
   "show_reticle": true,
@@ -28,7 +28,7 @@
       "color": "#00E5FF",
       "apps": [],
       "current_game": "",
-      "unload_vram": true,
+      "unload_vram": false,
       "prompt_modifier": "Respond clearly, concisely, and helpfully."
     },
     "Gaming": {

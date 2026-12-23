@@ -2,7 +2,6 @@ import React, { useEffect, useMemo, useState } from "react";
 import { AppWindow, Cpu, Search, Sliders, Volume2, X } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
-import { Switch } from "@/components/ui/switch";
 import { cn } from "@/lib/utils";
 import type { SystemTelemetry } from "@/types/jarvis";
 
@@ -67,6 +66,38 @@ const DEFAULT_MODES: Record<ModeName, ModeConfig> = {
     prompt_modifier: "Playful cursed gatekeeper mode.",
   },
 };
+
+const PillSwitch: React.FC<{
+  checked: boolean;
+  disabled?: boolean;
+  onChange: (checked: boolean) => void;
+  ariaLabel?: string;
+}> = ({ checked, disabled = false, onChange, ariaLabel }) => (
+  <button
+    type="button"
+    role="switch"
+    aria-checked={checked}
+    aria-label={ariaLabel}
+    disabled={disabled}
+    onClick={() => !disabled && onChange(!checked)}
+    className={cn(
+      "relative inline-flex h-6 w-11 shrink-0 cursor-pointer items-center rounded-full border transition-colors duration-150",
+      checked
+        ? "border-zinc-400 bg-zinc-800"
+        : "border-zinc-800 bg-zinc-950 hover:border-zinc-600",
+      disabled && "cursor-not-allowed opacity-40"
+    )}
+  >
+    <span
+      className={cn(
+        "pointer-events-none block h-4 w-4 rounded-full transition-transform duration-150",
+        checked
+          ? "translate-x-6 bg-white"
+          : "translate-x-1 bg-zinc-500"
+      )}
+    />
+  </button>
+);
 
 export const DiagnosticsModal: React.FC<DiagnosticsModalProps> = ({
   open,
@@ -279,22 +310,30 @@ export const DiagnosticsModal: React.FC<DiagnosticsModalProps> = ({
 
   return (
     <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/80 p-4">
-      <div className="flex max-h-[88vh] w-full max-w-3xl flex-col rounded-md border border-zinc-800 bg-zinc-950 text-zinc-50">
+      <div className="seedance-reveal flex max-h-[88vh] w-full max-w-3xl flex-col overflow-hidden rounded-2xl border border-zinc-800 bg-[#09090B] text-zinc-50">
         {/* Header */}
         <div className="flex items-center justify-between border-b border-zinc-800 px-5 py-4">
           <div>
-            <h2 className="text-base font-semibold tracking-tight text-white">
-              Settings
-            </h2>
-            <p className="text-xs text-zinc-400">
-              {isConnected ? `Connected · ${wsUrl}` : `Offline · ${wsUrl}`}
-            </p>
+            <div className="flex items-center gap-2.5">
+              <h2 className="text-base font-semibold tracking-tight text-white">
+                Settings
+              </h2>
+              <span
+                className={cn(
+                  "seedance-status-pill",
+                  !isConnected && "border-zinc-800 bg-zinc-950 text-zinc-400"
+                )}
+              >
+                {isConnected ? "AVAILABLE" : "OFFLINE"}
+              </span>
+            </div>
+            <p className="mt-1 font-mono text-xs text-zinc-400">{wsUrl}</p>
           </div>
           <Button
             type="button"
             variant="ghost"
             size="icon"
-            className="text-zinc-300 hover:bg-zinc-900 hover:text-white"
+            className="rounded-full text-zinc-300 hover:bg-zinc-900 hover:text-white"
             onClick={() => onOpenChange(false)}
           >
             <X className="h-4 w-4" />
@@ -308,47 +347,50 @@ export const DiagnosticsModal: React.FC<DiagnosticsModalProps> = ({
             { id: "personal", label: "Personal", icon: Volume2 },
             { id: "modes", label: "Mode Settings", icon: Sliders },
             { id: "system", label: "System & Dev", icon: Cpu },
-          ].map(({ id, label, icon: Icon }) => (
-            <button
-              key={id}
-              type="button"
-              onClick={() => setTab(id as typeof tab)}
-              className={cn(
-                "inline-flex items-center gap-2 rounded-md px-3 py-1.5 text-sm font-medium transition-colors",
-                tab === id
-                  ? "bg-white text-zinc-950"
-                  : "text-zinc-400 hover:bg-zinc-800 hover:text-white"
-              )}
-            >
-              <Icon className="h-4 w-4" />
-              {label}
-            </button>
-          ))}
+          ].map(({ id, label, icon: Icon }) => {
+            const isActive = tab === id;
+            return (
+              <button
+                key={id}
+                type="button"
+                data-active={isActive}
+                onClick={() => setTab(id as typeof tab)}
+                className={cn(
+                  "seedance-pill inline-flex items-center gap-2 px-3.5 py-1.5 text-sm font-medium",
+                  isActive && "border-white bg-white text-zinc-950"
+                )}
+              >
+                <Icon className="h-4 w-4" />
+                {label}
+              </button>
+            );
+          })}
         </div>
 
         {/* Body */}
         <div className="min-h-0 flex-1 overflow-y-auto p-5">
           {tab === "keywords" && (
-            <div className="grid gap-5 md:grid-cols-[220px_1fr]">
+            <div className="grid gap-5 md:grid-cols-[210px_minmax(0,1fr)]">
               <div className="flex flex-col gap-3">
                 <form onSubmit={handleAddKeyword} className="flex gap-2">
                   <Input
                     value={newKeyword}
                     onChange={(e) => setNewKeyword(e.target.value)}
                     placeholder="e.g. coding"
-                    className="h-9 border-zinc-800 bg-zinc-900 text-sm text-white placeholder:text-zinc-500"
+                    className="h-9 rounded-xl border-zinc-800 bg-zinc-900 text-sm text-white placeholder:text-zinc-500"
                   />
                   <Button
                     type="submit"
-                    className="h-9 bg-white text-zinc-950 hover:bg-zinc-200"
+                    data-active="true"
+                    className="seedance-pill h-9 border-white bg-white px-4 text-zinc-950 hover:bg-zinc-200"
                   >
                     Add
                   </Button>
                 </form>
 
-                <div className="flex flex-col gap-1">
+                <div className="flex flex-col gap-1.5">
                   {Object.keys(keywordApps).length === 0 ? (
-                    <p className="rounded-md border border-dashed border-zinc-800 p-3 text-xs text-zinc-400">
+                    <p className="rounded-xl border border-dashed border-zinc-800 p-3 text-xs text-zinc-400">
                       Add a keyword to assign apps.
                     </p>
                   ) : (
@@ -358,14 +400,14 @@ export const DiagnosticsModal: React.FC<DiagnosticsModalProps> = ({
                         type="button"
                         onClick={() => setActiveKeyword(kw)}
                         className={cn(
-                          "flex items-center justify-between rounded-md border px-3 py-2 text-left text-sm transition-colors",
+                          "flex items-center justify-between rounded-xl border px-3 py-2 text-left text-sm transition-colors",
                           activeKeyword === kw
                             ? "border-white bg-zinc-900 text-white"
                             : "border-zinc-800 bg-zinc-950 text-zinc-400 hover:border-zinc-700 hover:text-zinc-200"
                         )}
                       >
                         <span className="truncate font-medium">{kw}</span>
-                        <span className="ml-2 text-xs text-zinc-400 tabular-nums">
+                        <span className="ml-2 font-mono text-xs text-zinc-400 tabular-nums">
                           {(keywordApps[kw] || []).length}
                         </span>
                       </button>
@@ -374,9 +416,9 @@ export const DiagnosticsModal: React.FC<DiagnosticsModalProps> = ({
                 </div>
               </div>
 
-              <div className="flex flex-col gap-3 rounded-md border border-zinc-800 bg-zinc-900/40 p-3">
+              <div className="flex min-w-0 flex-col gap-3 rounded-xl border border-zinc-800 bg-zinc-900/40 p-3">
                 <div className="flex items-center justify-between gap-2">
-                  <span className="text-sm font-medium text-white">
+                  <span className="truncate text-sm font-medium text-white">
                     {activeKeyword
                       ? `Apps for "${activeKeyword}"`
                       : "Select a keyword"}
@@ -385,7 +427,7 @@ export const DiagnosticsModal: React.FC<DiagnosticsModalProps> = ({
                     type="button"
                     variant="outline"
                     size="sm"
-                    className="border-zinc-700 bg-zinc-900 text-zinc-200 hover:bg-zinc-800"
+                    className="seedance-pill h-8 shrink-0 px-3 text-xs text-zinc-200"
                     onClick={() => onRequestApps?.()}
                   >
                     Rescan
@@ -398,11 +440,11 @@ export const DiagnosticsModal: React.FC<DiagnosticsModalProps> = ({
                     value={search}
                     onChange={(e) => setSearch(e.target.value)}
                     placeholder="Search installed apps..."
-                    className="h-9 border-zinc-800 bg-zinc-950 pl-9 text-sm text-white placeholder:text-zinc-500"
+                    className="h-9 rounded-xl border-zinc-800 bg-zinc-950 pl-9 text-sm text-white placeholder:text-zinc-500"
                   />
                 </div>
 
-                <div className="max-h-72 divide-y divide-zinc-800/80 overflow-y-auto rounded-md border border-zinc-800 bg-zinc-950">
+                <div className="max-h-72 divide-y divide-zinc-800/80 overflow-x-hidden overflow-y-auto rounded-xl border border-zinc-800 bg-zinc-950">
                   {filteredApps.length === 0 ? (
                     <div className="p-4 text-center text-sm text-zinc-400">
                       No apps found. Click Rescan if bridge is running.
@@ -411,31 +453,26 @@ export const DiagnosticsModal: React.FC<DiagnosticsModalProps> = ({
                     filteredApps.map((app) => {
                       const checked = selectedTargets.includes(app.target);
                       return (
-                        <label
+                        <div
                           key={app.target}
-                          className="flex cursor-pointer items-center justify-between gap-3 px-3.5 py-2.5 hover:bg-zinc-900/70"
+                          title={app.target}
+                          className="flex items-center justify-between gap-3 px-3.5 py-2.5 hover:bg-zinc-900/70"
                         >
                           <div className="flex min-w-0 items-center gap-3">
-                            <span className="flex h-8 w-8 shrink-0 items-center justify-center rounded border border-zinc-800 bg-zinc-900 text-zinc-200">
+                            <span className="flex h-8 w-8 shrink-0 items-center justify-center rounded-full border border-zinc-800 bg-zinc-900 text-zinc-200">
                               <AppWindow className="h-4 w-4" />
                             </span>
-                            <div className="min-w-0">
-                              <div className="truncate text-sm font-medium text-white">
-                                {app.name}
-                              </div>
-                              <div className="truncate text-xs text-zinc-500">
-                                {app.target}
-                              </div>
-                            </div>
+                            <span className="truncate text-sm font-medium text-white">
+                              {app.name}
+                            </span>
                           </div>
-                          <Switch
+                          <PillSwitch
                             checked={checked}
                             disabled={!activeKeyword}
-                            onCheckedChange={(val) =>
-                              handleToggleApp(app.target, Boolean(val))
-                            }
+                            ariaLabel={`Toggle ${app.name}`}
+                            onChange={(val) => handleToggleApp(app.target, val)}
                           />
-                        </label>
+                        </div>
                       );
                     })
                   )}
@@ -446,7 +483,7 @@ export const DiagnosticsModal: React.FC<DiagnosticsModalProps> = ({
 
           {tab === "personal" && (
             <div className="space-y-4 text-sm">
-              <div className="grid gap-3 rounded-md border border-zinc-800 bg-zinc-900/40 p-4 md:grid-cols-2">
+              <div className="grid gap-3 rounded-xl border border-zinc-800 bg-zinc-900/40 p-4 md:grid-cols-2">
                 <div>
                   <label className="mb-1.5 block text-xs text-zinc-400">
                     How may I address you?
@@ -454,7 +491,7 @@ export const DiagnosticsModal: React.FC<DiagnosticsModalProps> = ({
                   <Input
                     value={addressAs}
                     onChange={(e) => setAddressAs(e.target.value)}
-                    className="h-9 border-zinc-800 bg-zinc-950 text-white"
+                    className="h-9 rounded-xl border-zinc-800 bg-zinc-950 text-white"
                   />
                 </div>
                 <div>
@@ -464,7 +501,7 @@ export const DiagnosticsModal: React.FC<DiagnosticsModalProps> = ({
                   <Input
                     value={ollamaModel}
                     onChange={(e) => setOllamaModel(e.target.value)}
-                    className="h-9 border-zinc-800 bg-zinc-950 text-white"
+                    className="h-9 rounded-xl border-zinc-800 bg-zinc-950 text-white"
                   />
                 </div>
                 <div className="md:col-span-2">
@@ -474,7 +511,7 @@ export const DiagnosticsModal: React.FC<DiagnosticsModalProps> = ({
                   <Input
                     value={personaTone}
                     onChange={(e) => setPersonaTone(e.target.value)}
-                    className="h-9 border-zinc-800 bg-zinc-950 text-white"
+                    className="h-9 rounded-xl border-zinc-800 bg-zinc-950 text-white"
                   />
                 </div>
                 <div className="md:col-span-2">
@@ -484,12 +521,12 @@ export const DiagnosticsModal: React.FC<DiagnosticsModalProps> = ({
                   <Input
                     value={welcomeTemplate}
                     onChange={(e) => setWelcomeTemplate(e.target.value)}
-                    className="h-9 border-zinc-800 bg-zinc-950 text-white"
+                    className="h-9 rounded-xl border-zinc-800 bg-zinc-950 text-white"
                   />
                 </div>
               </div>
 
-              <div className="flex items-center justify-between rounded-md border border-zinc-800 bg-zinc-900/40 p-4">
+              <div className="flex items-center justify-between rounded-xl border border-zinc-800 bg-zinc-900/40 p-4">
                 <div>
                   <div className="font-medium text-white">Voice Output</div>
                   <div className="text-xs text-zinc-400">
@@ -497,25 +534,27 @@ export const DiagnosticsModal: React.FC<DiagnosticsModalProps> = ({
                   </div>
                 </div>
                 <div className="flex gap-1.5">
-                  {["Speak", "Silent"].map((m) => (
-                    <button
-                      key={m}
-                      type="button"
-                      onClick={() => setChatSpeakMode(m)}
-                      className={cn(
-                        "rounded-md border px-3 py-1.5 text-xs font-medium",
-                        chatSpeakMode === m
-                          ? "border-white bg-white text-zinc-950"
-                          : "border-zinc-800 bg-zinc-950 text-zinc-400 hover:text-white"
-                      )}
-                    >
-                      {m}
-                    </button>
-                  ))}
+                  {["Speak", "Silent"].map((m) => {
+                    const isActive = chatSpeakMode === m;
+                    return (
+                      <button
+                        key={m}
+                        type="button"
+                        data-active={isActive}
+                        onClick={() => setChatSpeakMode(m)}
+                        className={cn(
+                          "seedance-pill px-3.5 py-1.5 text-xs font-medium",
+                          isActive && "border-white bg-white text-zinc-950"
+                        )}
+                      >
+                        {m}
+                      </button>
+                    );
+                  })}
                 </div>
               </div>
 
-              <div className="divide-y divide-zinc-800/80 rounded-md border border-zinc-800 bg-zinc-900/40">
+              <div className="divide-y divide-zinc-800/80 rounded-xl border border-zinc-800 bg-zinc-900/40">
                 {[
                   {
                     label: "Remember & greet with last session context",
@@ -551,16 +590,17 @@ export const DiagnosticsModal: React.FC<DiagnosticsModalProps> = ({
                     onChange: setAutoListenAfterReply,
                   },
                 ].map((row) => (
-                  <label
+                  <div
                     key={row.label}
-                    className="flex cursor-pointer items-center justify-between px-4 py-3"
+                    className="flex items-center justify-between gap-3 px-4 py-3"
                   >
                     <span className="text-white">{row.label}</span>
-                    <Switch
+                    <PillSwitch
                       checked={row.checked}
-                      onCheckedChange={(v) => row.onChange(Boolean(v))}
+                      ariaLabel={row.label}
+                      onChange={row.onChange}
                     />
-                  </label>
+                  </div>
                 ))}
               </div>
             </div>
@@ -568,36 +608,38 @@ export const DiagnosticsModal: React.FC<DiagnosticsModalProps> = ({
 
           {tab === "modes" && (
             <div className="space-y-4 text-sm">
-              <div className="flex flex-wrap items-center justify-between gap-2 rounded-md border border-zinc-800 bg-zinc-900/40 p-3">
+              <div className="flex flex-wrap items-center justify-between gap-2 rounded-xl border border-zinc-800 bg-zinc-900/40 p-3">
                 <div className="flex flex-wrap gap-1.5">
-                  {MODE_NAMES.map((mode) => (
-                    <button
-                      key={mode}
-                      type="button"
-                      onClick={() => setEditingMode(mode)}
-                      className={cn(
-                        "rounded-md border px-3 py-1.5 text-xs font-medium",
-                        editingMode === mode
-                          ? "border-white bg-white text-zinc-950"
-                          : "border-zinc-800 bg-zinc-950 text-zinc-400 hover:text-white"
-                      )}
-                    >
-                      {mode}
-                    </button>
-                  ))}
+                  {MODE_NAMES.map((mode) => {
+                    const isActive = editingMode === mode;
+                    return (
+                      <button
+                        key={mode}
+                        type="button"
+                        data-active={isActive}
+                        onClick={() => setEditingMode(mode)}
+                        className={cn(
+                          "seedance-pill px-3.5 py-1.5 text-xs font-medium",
+                          isActive && "border-white bg-white text-zinc-950"
+                        )}
+                      >
+                        {mode}
+                      </button>
+                    );
+                  })}
                 </div>
                 <Button
                   type="button"
                   variant="outline"
                   size="sm"
-                  className="border-zinc-700 bg-zinc-900 text-white"
+                  className="seedance-pill h-8 px-3.5 text-xs text-white"
                   onClick={() => setActiveMode(editingMode)}
                 >
                   {activeMode === editingMode ? "Active Mode" : "Set Active"}
                 </Button>
               </div>
 
-              <div className="space-y-3 rounded-md border border-zinc-800 bg-zinc-900/40 p-4">
+              <div className="space-y-3 rounded-xl border border-zinc-800 bg-zinc-900/40 p-4">
                 <div className="grid gap-3 md:grid-cols-2">
                   <div>
                     <label className="mb-1.5 block text-xs text-zinc-400">
@@ -609,7 +651,7 @@ export const DiagnosticsModal: React.FC<DiagnosticsModalProps> = ({
                         updateModeField("current_game", e.target.value)
                       }
                       placeholder="D:/Games/.../game.exe"
-                      className="h-9 border-zinc-800 bg-zinc-950 text-white"
+                      className="h-9 rounded-xl border-zinc-800 bg-zinc-950 text-white"
                     />
                   </div>
                   <div>
@@ -619,22 +661,21 @@ export const DiagnosticsModal: React.FC<DiagnosticsModalProps> = ({
                     <Input
                       value={currentModeCfg.color ?? "#00E5FF"}
                       onChange={(e) => updateModeField("color", e.target.value)}
-                      className="h-9 border-zinc-800 bg-zinc-950 text-white"
+                      className="h-9 rounded-xl border-zinc-800 bg-zinc-950 text-white"
                     />
                   </div>
                 </div>
 
-                <label className="flex cursor-pointer items-center justify-between rounded-md border border-zinc-800 bg-zinc-950 px-3.5 py-2.5">
+                <div className="flex items-center justify-between gap-3 rounded-xl border border-zinc-800 bg-zinc-950 px-3.5 py-2.5">
                   <span className="text-white">
                     Free GPU VRAM when entering {editingMode} Mode
                   </span>
-                  <Switch
+                  <PillSwitch
                     checked={Boolean(currentModeCfg.unload_vram)}
-                    onCheckedChange={(v) =>
-                      updateModeField("unload_vram", Boolean(v))
-                    }
+                    ariaLabel={`Free GPU VRAM when entering ${editingMode} Mode`}
+                    onChange={(v) => updateModeField("unload_vram", v)}
                   />
-                </label>
+                </div>
 
                 <div>
                   <label className="mb-1.5 block text-xs text-zinc-400">
@@ -652,7 +693,7 @@ export const DiagnosticsModal: React.FC<DiagnosticsModalProps> = ({
                       )
                     }
                     placeholder="code, steam"
-                    className="h-9 border-zinc-800 bg-zinc-950 text-white"
+                    className="h-9 rounded-xl border-zinc-800 bg-zinc-950 text-white"
                   />
                 </div>
 
@@ -665,7 +706,7 @@ export const DiagnosticsModal: React.FC<DiagnosticsModalProps> = ({
                     onChange={(e) =>
                       updateModeField("prompt_modifier", e.target.value)
                     }
-                    className="h-9 border-zinc-800 bg-zinc-950 text-white"
+                    className="h-9 rounded-xl border-zinc-800 bg-zinc-950 text-white"
                   />
                 </div>
 
@@ -677,7 +718,7 @@ export const DiagnosticsModal: React.FC<DiagnosticsModalProps> = ({
                     <Input
                       value={batlaQuote}
                       onChange={(e) => setBatlaQuote(e.target.value)}
-                      className="h-9 border-zinc-800 bg-zinc-950 text-white"
+                      className="h-9 rounded-xl border-zinc-800 bg-zinc-950 text-white"
                     />
                   </div>
                 )}
@@ -687,7 +728,7 @@ export const DiagnosticsModal: React.FC<DiagnosticsModalProps> = ({
 
           {tab === "system" && (
             <div className="space-y-4 text-sm">
-              <div className="grid grid-cols-2 gap-3 rounded-md border border-zinc-800 bg-zinc-900/40 p-4 tabular-nums">
+              <div className="grid grid-cols-2 gap-3 rounded-xl border border-zinc-800 bg-zinc-900/40 p-4 tabular-nums">
                 <div>
                   <div className="text-xs text-zinc-400">CPU</div>
                   <div className="text-base font-semibold text-white">
@@ -715,7 +756,7 @@ export const DiagnosticsModal: React.FC<DiagnosticsModalProps> = ({
                 </div>
               </div>
 
-              <div className="flex items-center justify-between rounded-md border border-zinc-800 p-4">
+              <div className="flex items-center justify-between rounded-xl border border-zinc-800 p-4">
                 <div>
                   <div className="font-medium text-white">Unload VRAM</div>
                   <div className="text-xs text-zinc-400">
@@ -725,23 +766,24 @@ export const DiagnosticsModal: React.FC<DiagnosticsModalProps> = ({
                 <Button
                   type="button"
                   variant="outline"
-                  className="border-zinc-700 bg-zinc-900 text-white hover:bg-zinc-800"
+                  className="seedance-pill px-4 text-white"
                   onClick={onUnloadVram}
                 >
                   Unload
                 </Button>
               </div>
 
-              <div className="space-y-3 rounded-md border border-zinc-800 bg-zinc-900/40 p-4">
-                <label className="flex cursor-pointer items-center justify-between">
+              <div className="space-y-3 rounded-xl border border-zinc-800 bg-zinc-900/40 p-4">
+                <div className="flex items-center justify-between gap-3">
                   <span className="font-medium text-white">
                     Developer Mode Unlocked
                   </span>
-                  <Switch
+                  <PillSwitch
                     checked={devUnlocked}
-                    onCheckedChange={(v) => setDevUnlocked(Boolean(v))}
+                    ariaLabel="Developer Mode Unlocked"
+                    onChange={setDevUnlocked}
                   />
-                </label>
+                </div>
 
                 <div className="grid gap-3 md:grid-cols-2">
                   <div>
@@ -751,7 +793,7 @@ export const DiagnosticsModal: React.FC<DiagnosticsModalProps> = ({
                     <Input
                       value={devUiTheme}
                       onChange={(e) => setDevUiTheme(e.target.value)}
-                      className="h-9 border-zinc-800 bg-zinc-950 text-white"
+                      className="h-9 rounded-xl border-zinc-800 bg-zinc-950 text-white"
                     />
                   </div>
                   <div>
@@ -761,7 +803,7 @@ export const DiagnosticsModal: React.FC<DiagnosticsModalProps> = ({
                     <Input
                       value={devCoreStyle}
                       onChange={(e) => setDevCoreStyle(e.target.value)}
-                      className="h-9 border-zinc-800 bg-zinc-950 text-white"
+                      className="h-9 rounded-xl border-zinc-800 bg-zinc-950 text-white"
                     />
                   </div>
                   <div>
@@ -772,7 +814,7 @@ export const DiagnosticsModal: React.FC<DiagnosticsModalProps> = ({
                       type="number"
                       value={devDotCount}
                       onChange={(e) => setDevDotCount(Number(e.target.value))}
-                      className="h-9 border-zinc-800 bg-zinc-950 text-white"
+                      className="h-9 rounded-xl border-zinc-800 bg-zinc-950 text-white"
                     />
                   </div>
                   <div>
@@ -786,7 +828,7 @@ export const DiagnosticsModal: React.FC<DiagnosticsModalProps> = ({
                       onChange={(e) =>
                         setDevPulseIntensity(Number(e.target.value))
                       }
-                      className="h-9 border-zinc-800 bg-zinc-950 text-white"
+                      className="h-9 rounded-xl border-zinc-800 bg-zinc-950 text-white"
                     />
                   </div>
                   <div>
@@ -800,7 +842,7 @@ export const DiagnosticsModal: React.FC<DiagnosticsModalProps> = ({
                       onChange={(e) =>
                         setDevExplodeAmount(Number(e.target.value))
                       }
-                      className="h-9 border-zinc-800 bg-zinc-950 text-white"
+                      className="h-9 rounded-xl border-zinc-800 bg-zinc-950 text-white"
                     />
                   </div>
                 </div>
@@ -814,14 +856,15 @@ export const DiagnosticsModal: React.FC<DiagnosticsModalProps> = ({
           <Button
             type="button"
             variant="ghost"
-            className="text-zinc-300 hover:bg-zinc-900 hover:text-white"
+            className="seedance-pill px-4 text-zinc-300"
             onClick={() => onOpenChange(false)}
           >
             Cancel
           </Button>
           <Button
             type="button"
-            className="bg-white text-zinc-950 hover:bg-zinc-200"
+            data-active="true"
+            className="seedance-pill border-white bg-white px-5 text-zinc-950 hover:bg-zinc-200"
             onClick={handleSave}
           >
             Save Settings
