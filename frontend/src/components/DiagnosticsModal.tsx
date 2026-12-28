@@ -1,9 +1,25 @@
 import React, { useEffect, useMemo, useState } from "react";
-import { AppWindow, Cpu, Search, Sliders, Volume2, X } from "lucide-react";
+import {
+  AppWindow,
+  Cpu,
+  Laptop,
+  Radio,
+  Search,
+  Sliders,
+  Smartphone,
+  Volume2,
+  X,
+} from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { cn } from "@/lib/utils";
-import type { SystemTelemetry } from "@/types/jarvis";
+import type {
+  DeviceAction,
+  DeviceRole,
+  DeviceRoutingMode,
+  RegisteredDevice,
+  SystemTelemetry,
+} from "@/types/jarvis";
 
 export interface InstalledAppEntry {
   id: string;
@@ -28,6 +44,10 @@ interface DiagnosticsModalProps {
   isConnected: boolean;
   installedApps?: InstalledAppEntry[];
   onRequestApps?: () => void;
+  devices?: RegisteredDevice[];
+  localDeviceId?: string;
+  onRequestDevices?: () => void;
+  onPingDevice?: (deviceId: string) => void;
   onSaveSettings: (next: Record<string, unknown>) => void;
   onUnloadVram: () => void;
 }
@@ -80,21 +100,32 @@ const PillSwitch: React.FC<{
     aria-label={ariaLabel}
     disabled={disabled}
     onClick={() => !disabled && onChange(!checked)}
-    className={cn(
-      "relative inline-flex h-6 w-11 shrink-0 cursor-pointer items-center rounded-full border transition-colors duration-150",
-      checked
-        ? "border-zinc-400 bg-zinc-800"
-        : "border-zinc-800 bg-zinc-950 hover:border-zinc-600",
-      disabled && "cursor-not-allowed opacity-40"
-    )}
+    style={{
+      borderRadius: 9999,
+      width: 48,
+      height: 26,
+      padding: 2,
+      display: "inline-flex",
+      alignItems: "center",
+      justifyContent: checked ? "flex-end" : "flex-start",
+      backgroundColor: checked ? "#09090b" : "#000000",
+      border: checked ? "1.5px solid #ffffff" : "1.5px solid #3f3f46",
+      transition: "all 150ms ease",
+      flexShrink: 0,
+    }}
+    className={cn(disabled && "cursor-not-allowed opacity-40")}
   >
     <span
-      className={cn(
-        "pointer-events-none block h-4 w-4 rounded-full transition-transform duration-150",
-        checked
-          ? "translate-x-6 bg-white"
-          : "translate-x-1 bg-zinc-500"
-      )}
+      style={{
+        borderRadius: 9999,
+        width: 18,
+        height: 18,
+        display: "block",
+        backgroundColor: checked ? "#ffffff" : "transparent",
+        border: checked ? "2px solid #09090b" : "2px solid #71717a",
+        boxShadow: checked ? "0 0 0 1.5px #ffffff" : "none",
+        transition: "all 150ms ease",
+      }}
     />
   </button>
 );
@@ -108,12 +139,30 @@ export const DiagnosticsModal: React.FC<DiagnosticsModalProps> = ({
   isConnected,
   installedApps = [],
   onRequestApps,
+  devices = [],
+  localDeviceId = "",
+  onRequestDevices,
+  onPingDevice,
   onSaveSettings,
   onUnloadVram,
 }) => {
-  const [tab, setTab] = useState<"keywords" | "personal" | "modes" | "system">(
-    "keywords"
-  );
+  const [tab, setTab] = useState<
+    "keywords" | "personal" | "modes" | "system" | "devices"
+  >("keywords");
+
+  // Devices tab state (live registry drafts: label, role, routing, allow)
+  const [deviceDrafts, setDeviceDrafts] = useState<
+    Record<
+      string,
+      {
+        name: string;
+        role: DeviceRole;
+        routing: DeviceRoutingMode;
+        allow: DeviceAction[];
+      }
+    >
+  >({});
+  const [pingingId, setPingingId] = useState<string | null>(null);
 
   // Keyword Apps state
   const [keywordApps, setKeywordApps] = useState<Record<string, string[]>>({});
@@ -213,8 +262,56 @@ export const DiagnosticsModal: React.FC<DiagnosticsModalProps> = ({
     setDevPulseIntensity(Number(settings.dev_pulse_intensity ?? 1.35));
     setDevExplodeAmount(Number(settings.dev_explode_amount ?? 1));
 
+    const nextDrafts: Record<
+      string,
+      {
+        name: string;
+        role: DeviceRole;
+        routing: DeviceRoutingMode;
+        allow: DeviceAction[];
+      }
+    > = {};
+    for (const liveDev of devices) {
+      const routing: DeviceRoutingMode =
+        liveDev.routing === "TARGETED" ? "TARGETED" : "LOCAL";
+      const allow: DeviceAction[] = Array.isArray(liveDev.allow)
+        ? liveDev.allow
+        : ["open_app", "notify"];
+      nextDrafts[liveDev.device_id] = {
+        name: liveDev.name || liveDev.device_id,
+        role: liveDev.role || "other",
+        routing,
+        allow,
+      };
+    }
+    setDeviceDrafts(nextDrafts);
+
     onRequestApps?.();
-  }, [open, settings, telemetry.ollamaModel, onRequestApps]);
+    onRequestDevices?.();
+  }, [open, settings, telemetry.ollamaModel, onRequestApps, onRequestDevices]);
+
+  // Merge newly registered live peers while the modal stays open without overwriting edits
+  useEffect(() => {
+    if (!open || devices.length === 0) return;
+    setDeviceDrafts((prev) => {
+      let changed = false;
+      const next = { ...prev };
+      for (const liveDev of devices) {
+        if (!next[liveDev.device_id]) {
+          next[liveDev.device_id] = {
+            name: liveDev.name || liveDev.device_id,
+            role: liveDev.role || "other",
+            routing: liveDev.routing === "TARGETED" ? "TARGETED" : "LOCAL",
+            allow: Array.isArray(liveDev.allow)
+              ? liveDev.allow
+              : ["open_app", "notify"],
+          };
+          changed = true;
+        }
+      }
+      return changed ? next : prev;
+    });
+  }, [open, devices]);
 
   const filteredApps = useMemo(() => {
     const q = search.trim().toLowerCase();
@@ -266,9 +363,90 @@ export const DiagnosticsModal: React.FC<DiagnosticsModalProps> = ({
     });
   };
 
+  const getBaseDraft = (deviceId: string) => {
+    const liveDev = devices.find((d) => d.device_id === deviceId);
+    return (
+      deviceDrafts[deviceId] ?? {
+        name: liveDev?.name || deviceId,
+        role: liveDev?.role || "other",
+        routing: (liveDev?.routing === "TARGETED"
+          ? "TARGETED"
+          : "LOCAL") as DeviceRoutingMode,
+        allow: Array.isArray(liveDev?.allow)
+          ? liveDev.allow
+          : (["open_app", "notify"] as DeviceAction[]),
+      }
+    );
+  };
+
+  const handleDeviceNameChange = (deviceId: string, name: string) => {
+    setDeviceDrafts((prev) => ({
+      ...prev,
+      [deviceId]: { ...getBaseDraft(deviceId), name },
+    }));
+  };
+
+  const handleDeviceRoleChange = (deviceId: string, role: DeviceRole) => {
+    setDeviceDrafts((prev) => ({
+      ...prev,
+      [deviceId]: { ...getBaseDraft(deviceId), role },
+    }));
+  };
+
+  const handleDeviceRoutingChange = (
+    deviceId: string,
+    routing: DeviceRoutingMode
+  ) => {
+    setDeviceDrafts((prev) => ({
+      ...prev,
+      [deviceId]: { ...getBaseDraft(deviceId), routing },
+    }));
+  };
+
+  const handleDeviceAllowChange = (
+    deviceId: string,
+    action: DeviceAction,
+    checked: boolean
+  ) => {
+    setDeviceDrafts((prev) => {
+      const base = getBaseDraft(deviceId);
+      const nextSet = new Set<DeviceAction>(base.allow);
+      if (checked) nextSet.add(action);
+      else nextSet.delete(action);
+      return {
+        ...prev,
+        [deviceId]: { ...base, allow: Array.from(nextSet) },
+      };
+    });
+  };
+
+  const handlePingDevice = (deviceId: string) => {
+    setPingingId(deviceId);
+    onPingDevice?.(deviceId);
+    window.setTimeout(() => {
+      setPingingId((cur) => (cur === deviceId ? null : cur));
+    }, 1200);
+  };
+
   const handleSave = () => {
     const prevIntro = (settings.intro_tweak as Record<string, unknown>) || {};
     const prevIdeology = (settings.ideology as Record<string, unknown>) || {};
+    const nextDevices: Record<string, Record<string, unknown>> = {};
+    for (const liveDev of devices) {
+      const draft = deviceDrafts[liveDev.device_id] ?? {
+        name: liveDev.name,
+        role: liveDev.role,
+        routing: liveDev.routing,
+        allow: liveDev.allow,
+      };
+      nextDevices[liveDev.device_id] = {
+        device_id: liveDev.device_id,
+        name: draft.name.trim() || liveDev.name,
+        role: draft.role,
+        routing: draft.routing,
+        allow: Array.from(new Set(draft.allow)),
+      };
+    }
 
     onSaveSettings({
       ...settings,
@@ -304,6 +482,7 @@ export const DiagnosticsModal: React.FC<DiagnosticsModalProps> = ({
       },
       modes: modesMap,
       keyword_apps: keywordApps,
+      devices: nextDevices,
     });
     onOpenChange(false);
   };
@@ -321,7 +500,7 @@ export const DiagnosticsModal: React.FC<DiagnosticsModalProps> = ({
               <span
                 className={cn(
                   "seedance-status-pill",
-                  !isConnected && "border-zinc-800 bg-zinc-950 text-zinc-400"
+                  !isConnected && "seedance-status-pill-offline"
                 )}
               >
                 {isConnected ? "AVAILABLE" : "OFFLINE"}
@@ -347,6 +526,7 @@ export const DiagnosticsModal: React.FC<DiagnosticsModalProps> = ({
             { id: "personal", label: "Personal", icon: Volume2 },
             { id: "modes", label: "Mode Settings", icon: Sliders },
             { id: "system", label: "System & Dev", icon: Cpu },
+            { id: "devices", label: "Devices", icon: Smartphone },
           ].map(({ id, label, icon: Icon }) => {
             const isActive = tab === id;
             return (
@@ -847,6 +1027,245 @@ export const DiagnosticsModal: React.FC<DiagnosticsModalProps> = ({
                   </div>
                 </div>
               </div>
+            </div>
+          )}
+          {tab === "devices" && (
+            <div className="space-y-4 text-sm">
+              <div className="flex flex-wrap items-center justify-between gap-2 rounded-xl border border-zinc-800 bg-zinc-900/40 px-4 py-3">
+                <div>
+                  <div className="font-medium text-white">
+                    Live Peer Registry
+                  </div>
+                  <div className="text-xs text-zinc-400">
+                    Commands execute locally by default. Explicitly targeted
+                    commands forward only when the peer is set to TARGETED and
+                    allows the action.
+                  </div>
+                </div>
+                <Button
+                  type="button"
+                  variant="outline"
+                  size="sm"
+                  className="seedance-pill h-8 shrink-0 px-3.5 text-xs text-zinc-200"
+                  onClick={() => onRequestDevices?.()}
+                >
+                  Refresh
+                </Button>
+              </div>
+
+              {devices.length === 0 ? (
+                <div className="rounded-xl border border-dashed border-zinc-800 bg-zinc-900/30 p-6 text-center text-xs text-zinc-400">
+                  No peers currently registered. Connect the bridge or open a
+                  client to register dynamically.
+                </div>
+              ) : (
+                <div className="space-y-3">
+                  {devices.map((dev) => {
+                    const isOnline = isConnected && dev.online;
+                    const isThisClient =
+                      Boolean(localDeviceId) && dev.device_id === localDeviceId;
+                    const draft = deviceDrafts[dev.device_id] ?? {
+                      name: dev.name,
+                      role: dev.role || "other",
+                      routing: dev.routing || "LOCAL",
+                      allow: Array.isArray(dev.allow)
+                        ? dev.allow
+                        : ["open_app", "notify"],
+                    };
+                    const DevIcon =
+                      draft.role === "mobile" ? Smartphone : Laptop;
+
+                    return (
+                      <div
+                        key={dev.device_id}
+                        className="space-y-3 rounded-xl border border-zinc-800 bg-zinc-900/40 p-4"
+                      >
+                        <div className="flex flex-wrap items-start justify-between gap-3">
+                          <div className="flex min-w-0 flex-1 items-start gap-3">
+                            <span className="flex h-9 w-9 shrink-0 items-center justify-center rounded-full border border-zinc-800 bg-zinc-950 text-zinc-200">
+                              <DevIcon className="h-4 w-4" />
+                            </span>
+                            <div className="min-w-0 flex-1 space-y-2">
+                              <div className="flex flex-wrap items-center gap-2">
+                                <Input
+                                  value={draft.name}
+                                  aria-label={`Label for ${dev.device_id}`}
+                                  onChange={(e) =>
+                                    handleDeviceNameChange(
+                                      dev.device_id,
+                                      e.target.value
+                                    )
+                                  }
+                                  className="h-8 max-w-[220px] rounded-xl border-zinc-800 bg-zinc-950 text-sm font-medium text-white"
+                                />
+                                {isThisClient && (
+                                  <span className="font-mono text-[10px] uppercase tracking-[0.12em] text-zinc-400">
+                                    (THIS)
+                                  </span>
+                                )}
+                                {dev.is_host && (
+                                  <span className="font-mono text-[10px] uppercase tracking-[0.12em] text-zinc-400">
+                                    (HOST)
+                                  </span>
+                                )}
+                                <span
+                                  className={cn(
+                                    "seedance-status-pill",
+                                    !isOnline && "seedance-status-pill-offline"
+                                  )}
+                                >
+                                  {isOnline ? "AVAILABLE" : "OFFLINE"}
+                                </span>
+                              </div>
+
+                              <div className="flex flex-wrap items-center gap-1.5">
+                                {(["desktop", "mobile", "other"] as DeviceRole[]).map(
+                                  (roleOpt) => {
+                                    const activeRole = draft.role === roleOpt;
+                                    return (
+                                      <button
+                                        key={roleOpt}
+                                        type="button"
+                                        data-active={activeRole}
+                                        onClick={() =>
+                                          handleDeviceRoleChange(
+                                            dev.device_id,
+                                            roleOpt
+                                          )
+                                        }
+                                        className={cn(
+                                          "seedance-pill px-2 py-0.5 font-mono text-[10px] uppercase",
+                                          activeRole &&
+                                            "border-white bg-white text-zinc-950"
+                                        )}
+                                      >
+                                        {roleOpt}
+                                      </button>
+                                    );
+                                  }
+                                )}
+                              </div>
+
+                              <div className="break-all font-mono text-xs text-zinc-400">
+                                {dev.device_id} · {dev.platform || "Unknown"} ·{" "}
+                                {dev.lan_address || "unassigned"}
+                              </div>
+                            </div>
+                          </div>
+
+                          <div className="flex items-center gap-2">
+                            <div className="flex gap-1">
+                              {(["LOCAL", "TARGETED"] as DeviceRoutingMode[]).map(
+                                (modeOpt) => {
+                                  const isActive = draft.routing === modeOpt;
+                                  return (
+                                    <button
+                                      key={modeOpt}
+                                      type="button"
+                                      data-active={isActive}
+                                      onClick={() =>
+                                        handleDeviceRoutingChange(
+                                          dev.device_id,
+                                          modeOpt
+                                        )
+                                      }
+                                      className={cn(
+                                        "seedance-pill px-2.5 py-1 font-mono text-[11px] font-medium",
+                                        isActive &&
+                                          "border-white bg-white text-zinc-950"
+                                      )}
+                                    >
+                                      {modeOpt}
+                                    </button>
+                                  );
+                                }
+                              )}
+                            </div>
+                            <button
+                              type="button"
+                              disabled={!isConnected}
+                              onClick={() => handlePingDevice(dev.device_id)}
+                              className="seedance-pill inline-flex items-center gap-1.5 px-3 py-1 text-xs font-medium disabled:cursor-not-allowed disabled:opacity-40"
+                            >
+                              <Radio className="h-3.5 w-3.5" />
+                              {pingingId === dev.device_id
+                                ? "Pinging..."
+                                : "Test Ping"}
+                            </button>
+                          </div>
+                        </div>
+
+                        <div className="flex flex-wrap items-center justify-between gap-2 border-t border-zinc-800/80 pt-2.5 font-mono text-xs text-zinc-400">
+                          <span>
+                            Last heartbeat:{" "}
+                            <span className="text-zinc-200 tabular-nums">
+                              {dev.last_heartbeat || "—"}
+                            </span>
+                          </span>
+                          <span>
+                            Ping latency:{" "}
+                            <span className="text-zinc-200 tabular-nums">
+                              {typeof dev.last_ping_ms === "number"
+                                ? `${dev.last_ping_ms}ms`
+                                : "—"}
+                            </span>
+                          </span>
+                        </div>
+
+                        <div className="divide-y divide-zinc-800/80 rounded-xl border border-zinc-800 bg-zinc-950">
+                          {[
+                            {
+                              key: "open_app" as const,
+                              label: "Allow opening apps",
+                              desc: "Permit targeted app launches on this peer.",
+                            },
+                            {
+                              key: "notify" as const,
+                              label: "Allow notifications",
+                              desc: "Permit delivered alerts and short prompts.",
+                            },
+                            {
+                              key: "spoken_task" as const,
+                              label: "Allow running spoken tasks",
+                              desc: "Permit spoken queries and task updates.",
+                            },
+                            {
+                              key: "cross_unlock" as const,
+                              label: "Allow OS-native cross-unlock",
+                              desc: "Triggers OS-native auth or explicit local approval only. No raw PINs or passwords are stored.",
+                            },
+                          ].map((perm) => (
+                            <div
+                              key={perm.key}
+                              className="flex items-center justify-between gap-3 px-3.5 py-2.5"
+                            >
+                              <div>
+                                <div className="text-sm text-white">
+                                  {perm.label}
+                                </div>
+                                <div className="text-xs text-zinc-500">
+                                  {perm.desc}
+                                </div>
+                              </div>
+                              <PillSwitch
+                                checked={draft.allow.includes(perm.key)}
+                                ariaLabel={`${draft.name}: ${perm.label}`}
+                                onChange={(val) =>
+                                  handleDeviceAllowChange(
+                                    dev.device_id,
+                                    perm.key,
+                                    val
+                                  )
+                                }
+                              />
+                            </div>
+                          ))}
+                        </div>
+                      </div>
+                    );
+                  })}
+                </div>
+              )}
             </div>
           )}
         </div>

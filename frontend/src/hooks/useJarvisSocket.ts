@@ -1,13 +1,18 @@
 import { useCallback, useEffect, useRef, useState } from "react";
+import { browserAppLaunchAdapter } from "@/lib/appLauncher";
 import { formatTimestamp } from "@/lib/utils";
 import type {
+  AckStatus,
   ConnectionState,
+  DeviceAction,
   DeviceOrigin,
+  DeviceRole,
   JarvisMode,
   JarvisSettings,
   JarvisTask,
   LogEntry,
   LogLevel,
+  RegisteredDevice,
   SystemTelemetry,
   TargetDevice,
   WsInboundMessage,
@@ -25,6 +30,9 @@ function resolveDefaultWsUrl(): string {
 }
 
 const DEFAULT_WS_URL = resolveDefaultWsUrl();
+const DEVICE_ID_KEY = "jarvis_device_id";
+const DEVICE_NAME_KEY = "jarvis_device_name";
+const DEFAULT_CLIENT_ALLOW: DeviceAction[] = ["open_app", "notify"];
 
 const DEFAULT_SETTINGS: JarvisSettings = {
   address_as: "Boss",
@@ -47,7 +55,7 @@ const DEFAULT_SETTINGS: JarvisSettings = {
     Gaming: {
       color: "#B4182D",
       apps: [],
-      current_game: "D:/Games/Blasphemous/Blasphemous 2/Blasphemous 2.exe",
+      current_game: "",
       unload_vram: true,
       prompt_modifier:
         "Keep responses ultra-brief so the user can focus on gaming.",
@@ -64,6 +72,7 @@ const DEFAULT_SETTINGS: JarvisSettings = {
       prompt_modifier: "Playful cursed gatekeeper mode.",
     },
   },
+  devices: {},
 };
 
 const INITIAL_TASKS: JarvisTask[] = [
@@ -71,6 +80,8 @@ const INITIAL_TASKS: JarvisTask[] = [
   { id: 2, title: "Calibrate CAD telemetry HUD shaders", status: "pending" },
   { id: 3, title: "Verify Ollama VRAM flush hook", status: "pending" },
 ];
+
+const INITIAL_DEVICES: RegisteredDevice[] = [];
 
 const INITIAL_TELEMETRY: SystemTelemetry = {
   cpuPercent: 18.4,
@@ -80,7 +91,7 @@ const INITIAL_TELEMETRY: SystemTelemetry = {
   ramUsedGb: 8.7,
   ramTotalGb: 16.0,
   gpuPercent: 14.0,
-  gpuName: "NVIDIA T1200 Laptop GPU",
+  gpuName: "GPU",
   vramUsedGb: 1.2,
   vramTotalGb: 4.0,
   diskPercent: 61.5,
@@ -107,14 +118,105 @@ const INITIAL_HISTORY: TelemetryHistory = {
   disk: [60, 60, 61, 61, 61, 61, 61, 61, 61, 61.5],
 };
 
+function generateUuidV4(): string {
+  if (typeof crypto !== "undefined" && typeof crypto.randomUUID === "function") {
+    return crypto.randomUUID();
+  }
+  const bytes = new Uint8Array(16);
+  if (typeof crypto !== "undefined" && typeof crypto.getRandomValues === "function") {
+    crypto.getRandomValues(bytes);
+  } else {
+    for (let i = 0; i < 16; i += 1) {
+      bytes[i] = Math.floor(Math.random() * 256);
+    }
+  }
+  bytes[6] = (bytes[6] & 0x0f) | 0x40;
+  bytes[8] = (bytes[8] & 0x3f) | 0x80;
+  const hex = Array.from(bytes, (b) => b.toString(16).padStart(2, "0")).join("");
+  return `${hex.slice(0, 8)}-${hex.slice(8, 12)}-${hex.slice(12, 16)}-${hex.slice(16, 20)}-${hex.slice(20)}`;
+}
+
+function detectDeviceRole(): DeviceRole {
+  if (typeof window === "undefined") return "other";
+  const ua = typeof navigator !== "undefined" ? navigator.userAgent : "";
+  if (window.innerWidth < 1024 || /android|iphone|ipad|ipod|mobile/i.test(ua)) {
+    return "mobile";
+  }
+  return "desktop";
+}
+
+function detectPlatformLabel(): string {
+  if (typeof navigator === "undefined") return "Browser";
+  const ua = navigator.userAgent || "";
+  if (/android/i.test(ua)) return "Android";
+  if (/iphone|ipad|ipod/i.test(ua)) return "iOS";
+  if (/windows/i.test(ua)) return "Windows";
+  if (/mac os x|macintosh/i.test(ua)) return "macOS";
+  if (/linux/i.test(ua)) return "Linux";
+  return "Browser";
+}
+
 function getOrCreateDeviceId(): string {
-  if (typeof window === "undefined") return "dev-ssr";
-  const key = "jarvis_device_id";
-  const existing = window.sessionStorage.getItem(key);
-  if (existing) return existing;
-  const created = `dev-${Math.random().toString(36).slice(2, 10)}`;
-  window.sessionStorage.setItem(key, created);
-  return created;
+  if (typeof window === "undefined") return "00000000-0000-4000-8000-000000000000";
+  try {
+    const existing = window.localStorage.getItem(DEVICE_ID_KEY);
+    if (existing && existing.trim()) return existing.trim();
+    const created = generateUuidV4();
+    window.localStorage.setItem(DEVICE_ID_KEY, created);
+    return created;
+  } catch {
+    return generateUuidV4();
+  }
+}
+
+function getOrCreateDeviceName(role: DeviceRole): string {
+  const fallback =
+    role === "mobile"
+      ? "Mobile Client"
+      : role === "desktop"
+        ? "Desktop Client"
+        : "Client Node";
+  if (typeof window === "undefined") return fallback;
+  try {
+    const existing = window.localStorage.getItem(DEVICE_NAME_KEY);
+    if (existing && existing.trim()) return existing.trim();
+    window.localStorage.setItem(DEVICE_NAME_KEY, fallback);
+    return fallback;
+  } catch {
+    return fallback;
+  }
+}
+
+function inferCommandAction(text: string): DeviceAction {
+  const lower = text.trim().toLowerCase();
+  if (
+    lower.startsWith("unlock ") ||
+    lower.startsWith("lock ") ||
+    lower === "unlock" ||
+    lower === "lock"
+  ) {
+    return "cross_unlock";
+  }
+  if (lower.startsWith("notify ") || lower.startsWith("alert ")) {
+    return "notify";
+  }
+  if (lower.startsWith("open ") || lower.startsWith("launch ")) {
+    return "open_app";
+  }
+  return "spoken_task";
+}
+
+function extractAppTarget(text: string, payload?: Record<string, unknown>): string {
+  const fromPayload = payload && typeof payload.app === "string" ? payload.app.trim() : "";
+  if (fromPayload) return fromPayload;
+  const clean = text.trim();
+  const lower = clean.toLowerCase();
+  if (lower.startsWith("open ") || lower.startsWith("launch ")) {
+    return clean.split(/\s+/, 2).length > 1
+      ? clean.slice(clean.indexOf(" ") + 1).trim()
+      : "";
+  }
+  return clean;
 }
 
 function makeLog(level: LogLevel, message: string, timestamp?: string): LogEntry {
@@ -146,8 +248,12 @@ export function useJarvisSocket({
   const telemetryRef = useRef<SystemTelemetry>(INITIAL_TELEMETRY);
   telemetryRef.current = telemetry;
   const [installedApps, setInstalledApps] = useState<
-  { id: string; name: string; target: string }[]
->([]);
+    { id: string; name: string; target: string }[]
+  >([]);
+  const [devices, setDevices] = useState<RegisteredDevice[]>(INITIAL_DEVICES);
+  const devicesRef = useRef<RegisteredDevice[]>(INITIAL_DEVICES);
+  devicesRef.current = devices;
+
   const [logs, setLogs] = useState<LogEntry[]>(() => [
     makeLog("SYS", "HUD INITIALIZED (LOCAL STANDBY)"),
     makeLog("SYS", `TARGET SOCKET: ${DEFAULT_WS_URL}`),
@@ -156,20 +262,33 @@ export function useJarvisSocket({
   const [isSpeaking, setIsSpeaking] = useState(false);
   const [isListening, setIsListening] = useState(false);
   const [audioAmplitude, setAudioAmplitude] = useState(0);
-  const [origin, setOrigin] = useState<DeviceOrigin>(() =>
-    typeof window !== "undefined" && window.innerWidth < 1024 ? "mobile" : "pc"
+
+  const [role, setRole] = useState<DeviceRole>(() => detectDeviceRole());
+  const origin: DeviceOrigin = role === "mobile" ? "mobile" : "pc";
+  const [localDeviceName, setLocalDeviceName] = useState<string>(() =>
+    getOrCreateDeviceName(detectDeviceRole())
   );
-  const [targetDevice, setTargetDevice] = useState<TargetDevice>("auto");
+  const [targetDevice, setTargetDevice] = useState<TargetDevice>("local");
+
   const deviceIdRef = useRef<string>(getOrCreateDeviceId());
+  const roleRef = useRef<DeviceRole>(role);
+  roleRef.current = role;
   const originRef = useRef<DeviceOrigin>(origin);
   originRef.current = origin;
+  const localDeviceNameRef = useRef<string>(localDeviceName);
+  localDeviceNameRef.current = localDeviceName;
+  const platformRef = useRef<string>(detectPlatformLabel());
   const targetDeviceRef = useRef<TargetDevice>(targetDevice);
   targetDeviceRef.current = targetDevice;
+  const localAllowRef = useRef<DeviceAction[]>([...DEFAULT_CLIENT_ALLOW]);
+  const pendingCommandsRef = useRef<Map<string, { target: string; action: DeviceAction }>>(
+    new Map()
+  );
 
   useEffect(() => {
     const onResize = () => {
-      const next: DeviceOrigin = window.innerWidth < 1024 ? "mobile" : "pc";
-      setOrigin((prev) => (prev === next ? prev : next));
+      const next = detectDeviceRole();
+      setRole((prev) => (prev === next ? prev : next));
     };
     window.addEventListener("resize", onResize);
     return () => window.removeEventListener("resize", onResize);
@@ -177,6 +296,7 @@ export function useJarvisSocket({
 
   const wsRef = useRef<WebSocket | null>(null);
   const reconnectTimerRef = useRef<number | null>(null);
+  const heartbeatTimerRef = useRef<number | null>(null);
   const connectDelayTimerRef = useRef<number | null>(null);
   const speechTimerRef = useRef<number | null>(null);
   const lastLogRef = useRef<{ message: string; atMs: number }>({
@@ -261,6 +381,28 @@ export function useJarvisSocket({
     return false;
   }, []);
 
+  const getDeviceLabel = useCallback((id: string): string => {
+    const match = devicesRef.current.find((d) => d.device_id === id);
+    return match?.name || id;
+  }, []);
+
+  const sendRegister = useCallback(
+    (ws: WebSocket, overrideName?: string) => {
+      const nameToSend = (overrideName ?? localDeviceNameRef.current).trim() || "Client Node";
+      ws.send(
+        JSON.stringify({
+          type: "register",
+          device_id: deviceIdRef.current,
+          name: nameToSend,
+          role: roleRef.current,
+          platform: platformRef.current,
+          allow: localAllowRef.current,
+        })
+      );
+    },
+    []
+  );
+
   useEffect(() => {
     let disposed = false;
     let attempt = 0;
@@ -299,26 +441,212 @@ export function useJarvisSocket({
           attempt = 0;
           setConnectionState("connected");
           appendLog("SYS", "WS BRIDGE CONNECTED");
+
+          sendRegister(ws);
+
+          if (heartbeatTimerRef.current) {
+            window.clearInterval(heartbeatTimerRef.current);
+          }
+          heartbeatTimerRef.current = window.setInterval(() => {
+            if (ws.readyState === WebSocket.OPEN) {
+              ws.send(
+                JSON.stringify({
+                  type: "heartbeat",
+                  device_id: deviceIdRef.current,
+                })
+              );
+            }
+          }, 15000);
         };
 
         ws.onmessage = (event) => {
           if (disposed || wsRef.current !== ws) return;
           try {
-            const msg = JSON.parse(event.data) as
-              | WsInboundMessage
-              | (Omit<WsInboundMessage, "type"> & {
-                  type: "apps_list";
-                  apps?: { id: string; name: string; target: string }[];
-                });
+            const msg = JSON.parse(event.data) as WsInboundMessage;
             switch (msg.type) {
               case "init_state": {
                 if (msg.settings) setSettings(msg.settings);
                 if (msg.tasks) setTasks(msg.tasks);
+                if (Array.isArray(msg.devices)) {
+                  setDevices(msg.devices);
+                  const self = msg.devices.find(
+                    (d) => d.device_id === deviceIdRef.current
+                  );
+                  if (self && Array.isArray(self.allow)) {
+                    localAllowRef.current = self.allow;
+                  }
+                }
                 if (msg.telemetry) pushTelemetrySample(msg.telemetry);
                 if (msg.activeMode) {
                   activeModeRef.current = msg.activeMode;
                   onModeSyncRef.current(msg.activeMode);
                 }
+                break;
+              }
+              case "devices_updated": {
+                if (Array.isArray(msg.devices)) {
+                  setDevices(msg.devices);
+                  const self = msg.devices.find(
+                    (d) => d.device_id === deviceIdRef.current
+                  );
+                  if (self) {
+                    if (Array.isArray(self.allow)) {
+                      localAllowRef.current = self.allow;
+                    }
+                    if (self.name && self.name !== localDeviceNameRef.current) {
+                      localDeviceNameRef.current = self.name;
+                      setLocalDeviceName(self.name);
+                      try {
+                        window.localStorage.setItem(DEVICE_NAME_KEY, self.name);
+                      } catch {
+                        // Ignore storage errors
+                      }
+                    }
+                  }
+                }
+                break;
+              }
+              case "device_ping": {
+                if (
+                  !msg.device_id ||
+                  msg.device_id === deviceIdRef.current
+                ) {
+                  ws.send(
+                    JSON.stringify({
+                      type: "device_pong",
+                      device_id: deviceIdRef.current,
+                    })
+                  );
+                }
+                break;
+              }
+              case "device_pong": {
+                const targetLabel = msg.device_id
+                  ? getDeviceLabel(msg.device_id)
+                  : "device";
+                if (msg.ok) {
+                  const msText =
+                    typeof msg.latencyMs === "number" ? ` (${msg.latencyMs}ms)` : "";
+                  appendLog("SYS", `PING OK: ${targetLabel}${msText}`, msg.timestamp);
+                } else {
+                  appendLog(
+                    "ERR",
+                    msg.message || `PING FAILED: ${targetLabel} offline`,
+                    msg.timestamp
+                  );
+                }
+                break;
+              }
+              case "ack": {
+                const cmdId = msg.id || "";
+                const pending = cmdId ? pendingCommandsRef.current.get(cmdId) : undefined;
+                if (cmdId) pendingCommandsRef.current.delete(cmdId);
+                const status = msg.status || "error";
+                const devLabel = msg.device_id
+                  ? getDeviceLabel(msg.device_id)
+                  : pending?.target || "peer";
+                const detail = msg.detail || "No detail returned.";
+                const level: LogLevel =
+                  status === "ok" ? "SYS" : status === "denied" ? "MOD" : "ERR";
+                appendLog(
+                  level,
+                  `[ACK ${status.toUpperCase()}] ${devLabel}: ${detail}`,
+                  msg.timestamp
+                );
+                break;
+              }
+              case "command": {
+                const cmdId = msg.id || generateUuidV4();
+                const action: DeviceAction = msg.action || "notify";
+                const cmdPayload = msg.payload || {};
+                const cmdText =
+                  typeof cmdPayload.text === "string"
+                    ? cmdPayload.text
+                    : typeof msg.text === "string"
+                      ? msg.text
+                      : "";
+                const fromLabel = msg.from ? getDeviceLabel(msg.from) : "peer";
+
+                const sendAck = (status: AckStatus, detail: string) => {
+                  if (ws.readyState === WebSocket.OPEN) {
+                    ws.send(
+                      JSON.stringify({
+                        type: "ack",
+                        id: cmdId,
+                        device_id: deviceIdRef.current,
+                        status,
+                        detail,
+                      })
+                    );
+                  }
+                };
+
+                const selfEntry = devicesRef.current.find(
+                  (d) => d.device_id === deviceIdRef.current
+                );
+                const allowList = selfEntry?.allow ?? localAllowRef.current;
+
+                if (!allowList.includes(action)) {
+                  const detail = `Action '${action}' disabled in local allowlist.`;
+                  appendLog("MOD", `[FROM ${fromLabel}] ${detail}`, msg.timestamp);
+                  sendAck("denied", detail);
+                  break;
+                }
+
+                if (action === "open_app") {
+                  const appName = extractAppTarget(cmdText, cmdPayload);
+                  const res = browserAppLaunchAdapter.launch({
+                    app: appName,
+                    role: roleRef.current,
+                    platform: platformRef.current,
+                    allowed: true,
+                  });
+                  appendLog(
+                    res.status === "ok" ? "SYS" : "ERR",
+                    `[FROM ${fromLabel}] ${res.detail}`,
+                    msg.timestamp
+                  );
+                  sendAck(res.status, res.detail);
+                  break;
+                }
+
+                if (action === "cross_unlock") {
+                  const approved =
+                    typeof window !== "undefined" &&
+                    window.confirm(
+                      `Peer "${fromLabel}" requested OS-native auth/unlock confirmation on this device. Approve?`
+                    );
+                  const detail = approved
+                    ? "Local approval confirmed; complete unlock with OS-native auth (no PIN/password stored)."
+                    : "Cross-unlock request denied by local user.";
+                  appendLog(
+                    approved ? "SYS" : "MOD",
+                    `[FROM ${fromLabel}] ${detail}`,
+                    msg.timestamp
+                  );
+                  sendAck(approved ? "ok" : "denied", detail);
+                  break;
+                }
+
+                // notify or spoken_task
+                const spokenText = cmdText || "Ping notification received.";
+                appendLog("JRV", `[FROM ${fromLabel}] ${spokenText}`, msg.timestamp);
+                if (
+                  originRef.current === "mobile" &&
+                  typeof window !== "undefined" &&
+                  "speechSynthesis" in window
+                ) {
+                  try {
+                    window.speechSynthesis.cancel();
+                    const utter = new SpeechSynthesisUtterance(spokenText);
+                    utter.rate = 1.02;
+                    window.speechSynthesis.speak(utter);
+                  } catch {
+                    // Ignore browser speech synthesis failures
+                  }
+                }
+                pulseSpeechEnvelope(1100);
+                sendAck("ok", `Delivered '${action}': ${spokenText}`);
                 break;
               }
               case "telemetry": {
@@ -368,7 +696,7 @@ export function useJarvisSocket({
                 if (
                   originRef.current === "mobile" &&
                   msg.text &&
-                  (!msg.deviceId || msg.deviceId === deviceIdRef.current) &&
+                  (!msg.device_id || msg.device_id === deviceIdRef.current) &&
                   typeof window !== "undefined" &&
                   "speechSynthesis" in window
                 ) {
@@ -412,8 +740,13 @@ export function useJarvisSocket({
 
         ws.onclose = () => {
           if (disposed || wsRef.current !== ws) return;
+          if (heartbeatTimerRef.current) {
+            window.clearInterval(heartbeatTimerRef.current);
+            heartbeatTimerRef.current = null;
+          }
           wsRef.current = null;
           setConnectionState("disconnected");
+          setDevices((prev) => prev.map((d) => ({ ...d, online: false })));
           if (attempt === 0) {
             appendLog(
               "SYS",
@@ -434,6 +767,10 @@ export function useJarvisSocket({
 
     return () => {
       disposed = true;
+      if (heartbeatTimerRef.current) {
+        window.clearInterval(heartbeatTimerRef.current);
+        heartbeatTimerRef.current = null;
+      }
       if (connectDelayTimerRef.current) {
         window.clearTimeout(connectDelayTimerRef.current);
         connectDelayTimerRef.current = null;
@@ -448,7 +785,7 @@ export function useJarvisSocket({
       }
       closeExistingSocket();
     };
-  }, [appendLog, pulseSpeechEnvelope, pushTelemetrySample]);
+  }, [appendLog, getDeviceLabel, pulseSpeechEnvelope, pushTelemetrySample, sendRegister]);
 
   // Subtle deterministic telemetry simulation when Python WebSocket is disconnected
   useEffect(() => {
@@ -478,11 +815,13 @@ export function useJarvisSocket({
     }, 1800);
     return () => window.clearInterval(timer);
   }, [connectionState, activeMode, settings.modes.Gaming.unload_vram, pushTelemetrySample]);
+
   const requestApps = useCallback(() => {
     if (wsRef.current?.readyState === WebSocket.OPEN) {
       wsRef.current.send(JSON.stringify({ type: "list_apps" }));
     }
   }, []);
+
   const switchMode = useCallback(
     (nextMode: JarvisMode) => {
       const now = Date.now();
@@ -527,11 +866,39 @@ export function useJarvisSocket({
   const updateSettings = useCallback(
     (nextSettings: JarvisSettings) => {
       setSettings(nextSettings);
+
+      const selfCfg = nextSettings.devices?.[deviceIdRef.current];
+      if (selfCfg) {
+        if (typeof selfCfg.name === "string" && selfCfg.name.trim()) {
+          const cleanName = selfCfg.name.trim();
+          localDeviceNameRef.current = cleanName;
+          setLocalDeviceName(cleanName);
+          try {
+            window.localStorage.setItem(DEVICE_NAME_KEY, cleanName);
+          } catch {
+            // Ignore storage errors
+          }
+        }
+        if (Array.isArray(selfCfg.allow)) {
+          localAllowRef.current = selfCfg.allow;
+        }
+        if (
+          selfCfg.role === "desktop" ||
+          selfCfg.role === "mobile" ||
+          selfCfg.role === "other"
+        ) {
+          roleRef.current = selfCfg.role;
+          setRole(selfCfg.role);
+        }
+      }
+
       if (!sendWs({ type: "update_settings", settings: nextSettings })) {
         appendLog("SYS", "SETTINGS APPLIED TO LOCAL SESSION BUFFER");
+      } else if (wsRef.current && selfCfg) {
+        sendRegister(wsRef.current, selfCfg.name);
       }
     },
-    [appendLog, sendWs]
+    [appendLog, sendRegister, sendWs]
   );
 
   const toggleTaskStatus = useCallback(
@@ -581,18 +948,35 @@ export function useJarvisSocket({
       const text = rawText.trim();
       if (!text) return;
 
+      const cmdId = generateUuidV4();
+      const action = inferCommandAction(text);
+      const selectedTarget =
+        !targetDeviceRef.current || targetDeviceRef.current === "local"
+          ? deviceIdRef.current
+          : targetDeviceRef.current;
+
+      const payload: Record<string, unknown> = { text };
+      if (action === "open_app") {
+        payload.app = extractAppTarget(text);
+      }
+
       appendLog("CMD", text);
+      pendingCommandsRef.current.set(cmdId, { target: selectedTarget, action });
+
       if (
         sendWs({
           type: "command",
-          text,
-          origin: originRef.current,
-          deviceId: deviceIdRef.current,
-          target: targetDeviceRef.current,
+          id: cmdId,
+          from: deviceIdRef.current,
+          target: selectedTarget,
+          action,
+          payload,
         })
       ) {
         return;
       }
+
+      pendingCommandsRef.current.delete(cmdId);
 
       // Clean offline/standby command processor so UI works immediately
       const lower = text.toLowerCase();
@@ -692,12 +1076,29 @@ export function useJarvisSocket({
     ]
   );
 
+  const requestDevices = useCallback(() => {
+    sendWs({ type: "list_devices" });
+  }, [sendWs]);
+
+  const pingDevice = useCallback(
+    (targetDeviceId: string) => {
+      if (!sendWs({ type: "device_ping", device_id: targetDeviceId })) {
+        appendLog(
+          "ERR",
+          `Cannot ping ${getDeviceLabel(targetDeviceId)}: bridge offline.`
+        );
+      }
+    },
+    [appendLog, getDeviceLabel, sendWs]
+  );
+
   return {
     connectionState,
     wsUrl: DEFAULT_WS_URL,
     settings,
     tasks,
     installedApps,
+    devices,
     telemetry,
     telemetryHistory,
     logs,
@@ -706,10 +1107,14 @@ export function useJarvisSocket({
     audioAmplitude,
     origin,
     deviceId: deviceIdRef.current,
+    localDeviceId: deviceIdRef.current,
+    localDeviceName,
     targetDevice,
     setTargetDevice,
     switchMode,
     requestApps,
+    requestDevices,
+    pingDevice,
     toggleMic,
     updateSettings,
     toggleTaskStatus,

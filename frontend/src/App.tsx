@@ -51,6 +51,10 @@ const HudWorkspace: React.FC = () => {
     appendLog,
     installedApps,
     requestApps,
+    devices,
+    localDeviceId,
+    requestDevices,
+    pingDevice,
   } = useJarvisSocket({
     activeMode: mode,
     onModeSync: setMode,
@@ -125,6 +129,8 @@ const HudWorkspace: React.FC = () => {
         tasks={tasks}
         logs={logs}
         isListening={isListening}
+        devices={devices}
+        localDeviceId={localDeviceId}
         targetDevice={targetDevice}
         onTargetDeviceChange={setTargetDevice}
         onModeChange={switchMode}
@@ -160,8 +166,7 @@ const HudWorkspace: React.FC = () => {
   <span
     className={cn(
       "seedance-status-pill",
-      connectionState !== "connected" &&
-        "border-zinc-800 bg-zinc-950 text-zinc-400"
+      connectionState !== "connected" && "seedance-status-pill-offline"
     )}
   >
     {connectionState === "connected" ? "AVAILABLE" : connectionState.toUpperCase()}
@@ -220,6 +225,10 @@ const HudWorkspace: React.FC = () => {
         isConnected={connectionState === "connected"}
         installedApps={installedApps}
         onRequestApps={requestApps}
+        devices={devices}
+        localDeviceId={localDeviceId}
+        onRequestDevices={requestDevices}
+        onPingDevice={pingDevice}
         onSaveSettings={(next) => updateSettings(next as unknown as JarvisSettings)}
         onUnloadVram={unloadVram}
       />

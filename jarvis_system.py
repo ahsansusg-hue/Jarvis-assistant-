@@ -77,7 +77,7 @@ class JarvisSystem:
 
     @staticmethod
     def get_system_status():
-        """Returns real-time CPU, RAM, NVIDIA T1200 VRAM, and battery telemetry."""
+        """Returns real-time CPU, RAM, GPU VRAM, and battery telemetry."""
         try:
             import psutil
             import subprocess
@@ -93,7 +93,7 @@ class JarvisSystem:
                 f"RAM is at {ram.percent:.0f} percent, using {ram_used_gb:.1f} of {ram_total_gb:.0f} gigabytes",
             ]
 
-            # 2. NVIDIA T1200 GPU & VRAM (via built-in nvidia-smi, zero extra dependencies)
+            # 2. GPU & VRAM (via nvidia-smi, zero extra dependencies)
             try:
                 gpu_out = subprocess.check_output(
                     [

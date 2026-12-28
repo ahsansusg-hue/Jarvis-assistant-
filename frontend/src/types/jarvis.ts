@@ -6,9 +6,53 @@ export type StackState = "locked" | "exploded";
 
 export type ConnectionState = "connected" | "connecting" | "disconnected";
 
+export type DeviceRole = "desktop" | "mobile" | "other";
+
 export type DeviceOrigin = "pc" | "mobile";
 
-export type TargetDevice = "auto" | "pc" | "phone";
+export type TargetDevice = string;
+
+export type DeviceRoutingMode = "LOCAL" | "TARGETED";
+
+export type DeviceAction =
+  | "open_app"
+  | "notify"
+  | "spoken_task"
+  | "cross_unlock";
+
+export type AckStatus = "ok" | "denied" | "error";
+
+export interface RegisteredDevice {
+  device_id: string;
+  name: string;
+  role: DeviceRole;
+  platform: string;
+  lan_address: string;
+  routing: DeviceRoutingMode;
+  allow: DeviceAction[];
+  online: boolean;
+  is_host?: boolean;
+  last_heartbeat: string;
+  last_ping_ms?: number | null;
+}
+
+export interface CommandEnvelope {
+  type: "command";
+  id: string;
+  from: string;
+  target: string;
+  action: DeviceAction;
+  payload: Record<string, unknown>;
+}
+
+export interface AckEnvelope {
+  type: "ack";
+  id: string;
+  device_id: string;
+  status: AckStatus;
+  detail: string;
+  timestamp?: string;
+}
 
 export interface ModeProfile {
   color: string;
@@ -28,7 +72,9 @@ export interface JarvisSettings {
   auto_listen_after_reply: boolean;
   ollama_model: string;
   batla_quote: string;
+  host_device_id?: string;
   modes: Record<JarvisMode, ModeProfile>;
+  devices?: Record<string, Partial<RegisteredDevice>>;
 }
 
 export interface JarvisTask {
@@ -99,16 +145,32 @@ export interface WsInboundMessage {
     | "speaking"
     | "speak"
     | "listening"
+    | "devices_updated"
+    | "device_ping"
+    | "device_pong"
+    | "command"
+    | "ack"
+    | "apps_list"
     | "error";
-  payload?: unknown;
+  id?: string;
+  from?: string;
+  target?: string;
+  device_id?: string;
+  status?: AckStatus;
+  detail?: string;
+  payload?: Record<string, unknown>;
   activeMode?: JarvisMode;
   settings?: JarvisSettings;
   tasks?: JarvisTask[];
+  devices?: RegisteredDevice[];
+  apps?: { id: string; name: string; target: string }[];
   telemetry?: SystemTelemetry;
   level?: LogLevel;
   message?: string;
   text?: string;
-  deviceId?: string;
+  action?: DeviceAction;
+  ok?: boolean;
+  latencyMs?: number;
   timestamp?: string;
   isSpeaking?: boolean;
   audioAmplitude?: number;

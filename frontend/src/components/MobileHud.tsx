@@ -2,7 +2,6 @@ import React, { useEffect, useMemo, useRef, useState } from "react";
 import { Mic, MicOff, Plus } from "lucide-react";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
-import { ButtonGroup } from "@/components/ui/button-group";
 import { Card, CardContent } from "@/components/ui/card";
 import {
   InputGroup,
@@ -22,6 +21,7 @@ import type {
   JarvisTask,
   LogEntry,
   LogLevel,
+  RegisteredDevice,
   SystemTelemetry,
   TargetDevice,
 } from "@/types/jarvis";
@@ -34,6 +34,8 @@ interface MobileHudProps {
   tasks: JarvisTask[];
   logs: LogEntry[];
   isListening: boolean;
+  devices: RegisteredDevice[];
+  localDeviceId: string;
   targetDevice: TargetDevice;
   onTargetDeviceChange: (target: TargetDevice) => void;
   onModeChange: (mode: JarvisMode) => void;
@@ -62,6 +64,8 @@ export const MobileHud: React.FC<MobileHudProps> = ({
   tasks,
   logs,
   isListening,
+  devices,
+  localDeviceId,
   targetDevice,
   onTargetDeviceChange,
   onModeChange,
@@ -119,11 +123,23 @@ export const MobileHud: React.FC<MobileHudProps> = ({
       : (telemetry.gpuPercent ?? 0);
 
   const openTasks = tasks.filter((t) => t.status !== "completed").length;
+  const peerOptions = useMemo(
+    () =>
+      devices.filter(
+        (d) => !localDeviceId || d.device_id !== localDeviceId
+      ),
+    [devices, localDeviceId]
+  );
+  const activeTargetLabel = useMemo(() => {
+    if (!targetDevice || targetDevice === "local") return "LOCAL";
+    const found = devices.find((d) => d.device_id === targetDevice);
+    return (found?.name || targetDevice).toUpperCase();
+  }, [devices, targetDevice]);
 
   return (
     <div className="flex h-dvh w-screen flex-col overflow-hidden bg-canvas text-foreground lg:hidden">
-      {/* Single h-11 Top Bar */}
-      <header className="flex h-11 shrink-0 items-center justify-between border-b border-struct bg-panel px-3">
+      {/* Single h-11 Top Bar with safe-area top inset */}
+      <header className="flex min-h-11 shrink-0 items-center justify-between border-b border-struct bg-panel px-3 pt-[env(safe-area-inset-top)]">
         <div className="flex items-center gap-2">
           <span
             className="hud-theme-transition size-1.5 shrink-0 bg-primary"
@@ -140,13 +156,15 @@ export const MobileHud: React.FC<MobileHudProps> = ({
 
         <span
           className={cn(
-            "inline-flex items-center border border-struct bg-panel-recessed px-2 py-0.5 text-[9px] font-medium uppercase tracking-[0.12em] tabular-nums",
-            connectionState === "connected"
-              ? "text-status-ok"
-              : "text-status-warn"
+            "seedance-status-pill",
+            connectionState !== "connected" && "seedance-status-pill-offline"
           )}
         >
-          {connectionState === "connected" ? "LIVE WS" : "STANDBY"}
+          {connectionState === "connected"
+            ? "AVAILABLE"
+            : connectionState === "connecting"
+              ? "CONNECTING"
+              : "OFFLINE"}
         </span>
       </header>
 
@@ -158,7 +176,9 @@ export const MobileHud: React.FC<MobileHudProps> = ({
               <span className="font-semibold text-[var(--hud-ink-secondary)]">
                 EVENT LOG
               </span>
-              <span>TARGET: {targetDevice.toUpperCase()}</span>
+              <span className="max-w-[55%] truncate">
+                TARGET: {activeTargetLabel}
+              </span>
             </div>
 
             <ScrollArea className="min-h-0 flex-1 bg-canvas px-3 py-2.5">
@@ -428,39 +448,57 @@ export const MobileHud: React.FC<MobileHudProps> = ({
 
               <Separator />
 
-              {/* Target Toggle: AUTO / PC / PHONE */}
+              {/* Dynamic Target Selector: LOCAL + Registered Peers */}
               <div className="flex flex-col gap-1.5">
-                <span className="text-[9px] font-semibold uppercase tracking-[0.14em] text-[var(--hud-ink-muted)]">
-                  TARGET: {targetDevice.toUpperCase()}
+                <span className="truncate text-[9px] font-semibold uppercase tracking-[0.14em] text-[var(--hud-ink-muted)]">
+                  TARGET: {activeTargetLabel}
                 </span>
-                <ButtonGroup className="grid w-full grid-cols-3">
-                  {(["auto", "pc", "phone"] as TargetDevice[]).map((t) => (
-                    <Button
-                      key={t}
-                      type="button"
-                      variant="outline"
-                      size="sm"
-                      className={cn(
-                        "h-9",
-                        targetDevice === t &&
-                          "border-primary bg-panel-elevated text-primary"
-                      )}
-                      onClick={() => onTargetDeviceChange(t)}
-                    >
-                      {t.toUpperCase()}
-                    </Button>
-                  ))}
-                </ButtonGroup>
+                <div className="grid grid-cols-2 gap-1.5">
+                  <Button
+                    type="button"
+                    variant="outline"
+                    size="sm"
+                    className={cn(
+                      "h-9",
+                      (!targetDevice || targetDevice === "local") &&
+                        "border-primary bg-panel-elevated text-primary"
+                    )}
+                    onClick={() => onTargetDeviceChange("local")}
+                  >
+                    LOCAL
+                  </Button>
+                  {peerOptions.map((peer) => {
+                    const selected = targetDevice === peer.device_id;
+                    return (
+                      <Button
+                        key={peer.device_id}
+                        type="button"
+                        variant="outline"
+                        size="sm"
+                        className={cn(
+                          "h-9 truncate",
+                          selected &&
+                            "border-primary bg-panel-elevated text-primary"
+                        )}
+                        onClick={() => onTargetDeviceChange(peer.device_id)}
+                      >
+                        <span className="truncate">
+                          {peer.name.toUpperCase()}
+                        </span>
+                      </Button>
+                    );
+                  })}
+                </div>
               </div>
             </div>
           </ScrollArea>
         )}
       </main>
 
-      {/* Bottom 3-Tab Bar */}
+      {/* Bottom 3-Tab Bar with safe-area bottom inset */}
       <nav
         aria-label="Mobile HUD navigation"
-        className="grid h-12 shrink-0 grid-cols-3 border-t border-struct bg-panel"
+        className="grid min-h-12 shrink-0 grid-cols-3 border-t border-struct bg-panel pb-[env(safe-area-inset-bottom)]"
       >
         {(
           [

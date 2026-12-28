@@ -116,6 +116,12 @@
   padding: 0.25rem 0.7rem;
 }
 
+.seedance-status-pill-offline {
+  border-color: #5c2128;
+  background-color: #1a0c0e;
+  color: #fca5a5;
+}
+
 /* Subtle card / panel entrance */
 @keyframes seedanceReveal {
   from {

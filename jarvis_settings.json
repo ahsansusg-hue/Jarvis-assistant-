@@ -69,5 +69,44 @@
       "C:\\Users\\DELL\\AppData\\Roaming\\Microsoft\\Windows\\Start Menu\\Programs\\Visual Studio Code.lnk",
       "C:\\Users\\DELL\\AppData\\Roaming\\Microsoft\\Windows\\Start Menu\\Programs\\Antigravity.lnk"
     ]
-  }
+  },
+  "devices": {
+    "7185846b-8377-4fca-8472-3379cc04668d": {
+      "device_id": "7185846b-8377-4fca-8472-3379cc04668d",
+      "name": "DESKTOP-084H6SC",
+      "role": "desktop",
+      "routing": "TARGETED",
+      "allow": [
+        "open_app",
+        "notify",
+        "spoken_task",
+        "cross_unlock"
+      ]
+    },
+    "caeb4249-292e-4035-809d-7ee01b6f1cf5": {
+      "device_id": "caeb4249-292e-4035-809d-7ee01b6f1cf5",
+      "name": "Desktop Client",
+      "role": "desktop",
+      "routing": "TARGETED",
+      "allow": [
+        "open_app",
+        "notify",
+        "spoken_task",
+        "cross_unlock"
+      ]
+    },
+    "41b652eb-a492-4ffc-a984-ac85a31637a2": {
+      "device_id": "41b652eb-a492-4ffc-a984-ac85a31637a2",
+      "name": "Mobile Client",
+      "role": "mobile",
+      "routing": "TARGETED",
+      "allow": [
+        "open_app",
+        "notify",
+        "spoken_task",
+        "cross_unlock"
+      ]
+    }
+  },
+  "host_device_id": "7185846b-8377-4fca-8472-3379cc04668d"
 }
