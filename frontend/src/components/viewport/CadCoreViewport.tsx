@@ -281,7 +281,7 @@ export const CadCoreViewport: React.FC<CadCoreViewportProps> = ({
       {showBrackets && <CornerBrackets armSize={16} inset={8} />}
 
       {/* Top-Left & Top-Right Restrained CAD Labels */}
-      <div className="pointer-events-none absolute left-4 top-3 z-20 flex flex-col gap-0.5 text-[9px] uppercase tracking-[0.14em] tabular-nums sm:left-6 sm:top-4 sm:text-[10px]">
+      <div className="pointer-events-none absolute left-4 top-3 z-20 flex flex-col gap-0.5 text-[10px] uppercase tracking-[0.14em] tabular-nums sm:left-6 sm:top-4 sm:text-[12px]">
         <span className="font-semibold text-foreground">
           {coreGeometry === "sphere"
             ? `GEODESIC ${GEODESIC_NODE_COUNT} · ${GEODESIC_EDGE_COUNT} EDGES`
@@ -292,7 +292,7 @@ export const CadCoreViewport: React.FC<CadCoreViewportProps> = ({
         </span>
       </div>
 
-      <div className="pointer-events-none absolute right-4 top-3 z-20 flex flex-col items-end gap-0.5 text-[9px] uppercase tracking-[0.14em] tabular-nums sm:right-6 sm:top-4 sm:text-[10px]">
+      <div className="pointer-events-none absolute right-4 top-3 z-20 flex flex-col items-end gap-0.5 text-[10px] uppercase tracking-[0.14em] tabular-nums sm:right-6 sm:top-4 sm:text-[12px]">
         <span className="text-[var(--hud-ink-secondary)]">
           AMP {(audioAmplitude * 100).toFixed(0).padStart(3, "0")}%
         </span>
@@ -384,7 +384,7 @@ export const CadCoreViewport: React.FC<CadCoreViewportProps> = ({
       />
 
       {/* Thin Bottom Viewport Metadata Bar */}
-      <div className="hud-theme-transition z-20 flex h-7 shrink-0 items-center justify-between gap-4 overflow-hidden whitespace-nowrap border-t border-struct bg-panel px-3 text-[9px] uppercase tracking-[0.14em] text-[var(--hud-ink-muted)] tabular-nums">
+      <div className="hud-theme-transition z-20 flex h-7 shrink-0 items-center justify-between gap-4 overflow-hidden whitespace-nowrap border-t border-struct bg-panel px-3 text-[12px] uppercase tracking-[0.14em] text-[var(--hud-ink-muted)] tabular-nums">
         <div className="flex shrink-0 items-center gap-3">
           <span>
             VIEW:{" "}
@@ -399,7 +399,7 @@ export const CadCoreViewport: React.FC<CadCoreViewportProps> = ({
               e.stopPropagation();
               onToggleCallouts();
             }}
-            className="hud-theme-transition hidden hover:text-foreground sm:inline"
+            className="hud-theme-transition hidden min-h-[28px] items-center px-1 hover:text-foreground sm:inline-flex"
           >
             CALLOUTS:{" "}
             <strong

@@ -1,5 +1,5 @@
 import React, { useEffect, useMemo, useRef, useState } from "react";
-import { Plus } from "lucide-react";
+import { Pin, Plus } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { Card, CardContent } from "@/components/ui/card";
 import {
@@ -232,7 +232,7 @@ export const TelemetryCommandPanel: React.FC<TelemetryCommandPanelProps> = ({
       <Separator />
 
       {/* Hardware Telemetry Grid */}
-      <div className="grid shrink-0 grid-cols-2 gap-2 p-2.5 sm:grid-cols-4 lg:grid-cols-2">
+      <div className="grid shrink-0 grid-cols-2 gap-3 p-2.5 sm:grid-cols-4 lg:grid-cols-2">
         <EditorialMetricCard
           label="CPU LOAD"
           heroValue={telemetry.cpuPercent.toFixed(0)}
@@ -259,14 +259,14 @@ export const TelemetryCommandPanel: React.FC<TelemetryCommandPanelProps> = ({
           unit="%"
           subValue={
             telemetry.vramUsedGb !== null && telemetry.vramTotalGb !== null
-              ? `VRAM ${telemetry.vramUsedGb.toFixed(1)} / ${telemetry.vramTotalGb.toFixed(1)} GB`
+              ? `${telemetry.vramUsedGb.toFixed(1)} / ${telemetry.vramTotalGb.toFixed(1)} GB`
               : telemetry.gpuName
           }
           percent={vramPercent}
           samples={telemetryHistory.gpu}
         />
         <EditorialMetricCard
-          label="DISK I/O"
+          label="DISK USAGE"
           heroValue={telemetry.diskUsedGb.toFixed(0)}
           unit={`/ ${telemetry.diskTotalGb.toFixed(0)} GB`}
           subValue={`USED ${telemetry.diskPercent.toFixed(1)}%`}
@@ -319,6 +319,7 @@ export const TelemetryCommandPanel: React.FC<TelemetryCommandPanelProps> = ({
               )}
               onClick={onToggleCallouts}
             >
+              <Pin data-icon="inline-start" />
               <span>{showCallouts ? "UNPIN" : "PIN"}</span>
             </Button>
           </div>
@@ -351,14 +352,14 @@ export const TelemetryCommandPanel: React.FC<TelemetryCommandPanelProps> = ({
             {tasks.map((task) => {
               const done = task.status === "completed";
               return (
-                <button
+                <div
                   key={task.id}
-                  type="button"
-                  onClick={() => onToggleTask(task.id)}
                   className="flex items-center gap-2 border border-transparent px-1.5 py-1 text-left text-[11px] hover:border-struct hover:bg-panel-elevated"
                 >
-                  <span
-                    aria-hidden="true"
+                  <button
+                    type="button"
+                    onClick={() => onToggleTask(task.id)}
+                    aria-label={`Toggle task ${task.id}`}
                     className={cn(
                       "hud-theme-transition inline-flex size-3 shrink-0 items-center justify-center border",
                       done
@@ -369,7 +370,7 @@ export const TelemetryCommandPanel: React.FC<TelemetryCommandPanelProps> = ({
                     {done && (
                       <span className="size-1.5 bg-[var(--hud-ink-muted)]" />
                     )}
-                  </span>
+                  </button>
                   <span className="text-[9px] text-[var(--hud-ink-muted)] tabular-nums">
                     {String(task.id).padStart(2, "0")}
                   </span>
@@ -383,7 +384,7 @@ export const TelemetryCommandPanel: React.FC<TelemetryCommandPanelProps> = ({
                   >
                     {task.title}
                   </span>
-                </button>
+                </div>
               );
             })}
           </div>
@@ -404,7 +405,7 @@ export const TelemetryCommandPanel: React.FC<TelemetryCommandPanelProps> = ({
         <Separator />
 
         <ScrollArea className="max-h-44 flex-1 bg-canvas px-2.5 py-2 lg:max-h-none">
-          <div className="flex flex-col gap-1.5 text-[11px] leading-snug">
+          <div className="flex flex-col gap-2 text-[11px] leading-relaxed">
             {dedupedLogs.map((entry) => (
               <div
                 key={entry.id}
@@ -434,7 +435,7 @@ export const TelemetryCommandPanel: React.FC<TelemetryCommandPanelProps> = ({
       {/* Command Input Bar */}
       <Separator />
       <form onSubmit={handleSubmit} className="shrink-0 bg-panel p-2.5">
-        <InputGroup>
+        <InputGroup className="h-9">
           <InputGroupAddon>
             <InputGroupText className="text-[var(--hud-ink-secondary)]">
               CMD

@@ -110,7 +110,7 @@ export const FirstRunSetup: React.FC<FirstRunSetupProps> = ({ onComplete }) => {
           </span>
           <button
             type="submit"
-            className="border border-[var(--hud-accent)] bg-[var(--hud-accent)] px-4 py-2 font-mono text-[11px] font-semibold uppercase tracking-[0.12em] text-[var(--hud-ink-on-accent)] transition-colors hover:bg-specular"
+            className="border border-[#fafafa] bg-[#fafafa] px-4 py-2 font-mono text-[11px] font-semibold uppercase tracking-[0.12em] text-[#000000] transition-colors hover:bg-[#ffffff]"
           >
             Initialize
           </button>

@@ -162,7 +162,7 @@ const HudWorkspace: React.FC = () => {
 
       {/* Right above <main> in HudWorkspace (or inside TopNavBar) */}
 <div className="flex items-center justify-between border-b border-zinc-800/80 bg-black px-4 py-2">
-  <span className="font-mono text-[11px] uppercase tracking-[0.14em] text-zinc-400">
+  <span className="font-mono text-[12px] uppercase tracking-[0.14em] text-zinc-400">
     J.A.R.V.I.S. · {mode}
   </span>
   <span

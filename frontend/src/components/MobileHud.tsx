@@ -294,14 +294,14 @@ export const MobileHud: React.FC<MobileHudProps> = ({
                   {tasks.map((task) => {
                     const done = task.status === "completed";
                     return (
-                      <button
+                      <div
                         key={task.id}
-                        type="button"
-                        onClick={() => onToggleTask(task.id)}
-                        className="flex min-h-10 items-center gap-2.5 border border-struct bg-panel px-2.5 py-2 text-left text-[12px] active:bg-panel-elevated"
+                        className="flex min-h-10 items-center gap-2.5 border border-struct bg-panel px-2.5 py-2 text-left text-[12px]"
                       >
-                        <span
-                          aria-hidden="true"
+                        <button
+                          type="button"
+                          onClick={() => onToggleTask(task.id)}
+                          aria-label={`Toggle task ${task.id}`}
                           className={cn(
                             "hud-theme-transition inline-flex size-3.5 shrink-0 items-center justify-center border",
                             done
@@ -312,7 +312,7 @@ export const MobileHud: React.FC<MobileHudProps> = ({
                           {done && (
                             <span className="size-1.5 bg-[var(--hud-ink-muted)]" />
                           )}
-                        </span>
+                        </button>
                         <span className="text-[10px] text-[var(--hud-ink-muted)] tabular-nums">
                           {String(task.id).padStart(2, "0")}
                         </span>
@@ -326,7 +326,7 @@ export const MobileHud: React.FC<MobileHudProps> = ({
                         >
                           {task.title}
                         </span>
-                      </button>
+                      </div>
                     );
                   })}
                 </div>
@@ -403,7 +403,7 @@ export const MobileHud: React.FC<MobileHudProps> = ({
                 <Card>
                   <CardContent className="flex flex-col gap-1.5 p-2.5">
                     <span className="text-[9px] uppercase tracking-[0.14em] text-[var(--hud-ink-muted)]">
-                      DISK I/O
+                      DISK USAGE
                     </span>
                     <span className="text-xl font-semibold text-foreground tabular-nums">
                       {telemetry.diskUsedGb.toFixed(0)} GB
