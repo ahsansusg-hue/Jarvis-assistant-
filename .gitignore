@@ -14,7 +14,7 @@ dist/
 downloads/
 eggs/
 .eggs/
-lib/
+/lib/
 lib64/
 parts/
 sdist/
@@ -218,3 +218,21 @@ __marimo__/
 
 # Streamlit
 .streamlit/secrets.toml
+
+# Local machine config & secrets
+.env.*
+!.env.example
+jarvis_settings.json
+jarvis_memory.json
+tasks.json
+*.local
+
+# Build artifacts
+*.tsbuildinfo
+dist/
+dist-ssr/
+
+# Machine-specific files
+.freebuff/
+.DS_Store
+Thumbs.db

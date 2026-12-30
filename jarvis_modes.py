@@ -299,15 +299,24 @@ class JarvisModeEngine:
         mode_cfg = self.config.settings["modes"].get(active_mode, {})
 
         if active_mode == "Batla":
-            required_quote = self.config.settings.get("batla_quote", "JA CHAT SEY KOUD JA").strip()
-            if self.is_complex_query(user_text) and required_quote.lower() not in user_text.lower():
+            required_quote = (
+                self.config.settings.get("batla_quote")
+                or os.getenv("JARVIS_BATLA_QUOTE")
+                or ""
+            ).strip()
+            if (
+                required_quote
+                and self.is_complex_query(user_text)
+                and required_quote.lower() not in user_text.lower()
+            ):
                 self.play_fx("batla_lock")
                 return (
                     f"Ohho {addr}, big serious question? Say the magic line "
                     f"('{required_quote}') first, then I'll drop the real answer."
                 )
-            cleaned = user_text.replace(required_quote, "").replace(required_quote.lower(), "").strip()
-            user_text = cleaned or user_text
+            if required_quote:
+                cleaned = user_text.replace(required_quote, "").replace(required_quote.lower(), "").strip()
+                user_text = cleaned or user_text
 
         context_notes = [f"Address the user as '{addr}'."]
         if self.config.settings.get("intro_tweak", {}).get("enabled", True):

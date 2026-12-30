@@ -230,7 +230,7 @@ class JarvisGUI:
         self.system = JarvisSystem()
         self.brain = JarvisBrain(
             task_engine=self.task_engine,
-            model=self.config.settings.get("ollama_model", "qwen2.5:3b")
+            model=self.config.settings.get("ollama_model") or os.getenv("JARVIS_OLLAMA_MODEL") or ""
         )
         self.modes = JarvisModeEngine(self.config, self.system, self.brain)
         self.dev_ui = DeveloperUIEngine()
@@ -257,14 +257,17 @@ class JarvisGUI:
 
     def _ensure_defaults(self):
         s = self.config.settings
-        s.setdefault("address_as", "Boss")
-        s.setdefault("ollama_model", "qwen2.5:3b")
+        s.setdefault("address_as", os.getenv("JARVIS_DEFAULT_ADDRESS") or "Boss")
+        s.setdefault("ollama_model", os.getenv("JARVIS_OLLAMA_MODEL") or "")
         s.setdefault("show_reticle", True)
         s.setdefault("show_brackets", True)
         s.setdefault("auto_listen_after_reply", False)
         s.setdefault("dev_ui_theme", "default_sphere")
         s.setdefault("dev_explode_amount", 0.65)
-        s["developer_secret_code"] = "DEV_BLOCK"
+        s["developer_secret_code"] = (
+            (os.getenv("JARVIS_DEVELOPER_SECRET_CODE") or "").strip()
+            or s.get("developer_secret_code", "")
+        )
         if s.get("modes", {}).get("Gaming", {}).get("color") == "#FF2A6D":
             s["modes"]["Gaming"]["color"] = "#FF7A00"
             self.config.save_settings()
@@ -883,7 +886,9 @@ class JarvisGUI:
         styled_entry(p_me, persona_var)
 
         styled_label(p_me, "Local Model Tag:")
-        model_var = tk.StringVar(value=self.config.settings.get("ollama_model", "qwen2.5:3b"))
+        model_var = tk.StringVar(
+            value=self.config.settings.get("ollama_model") or os.getenv("JARVIS_OLLAMA_MODEL") or ""
+        )
         styled_entry(p_me, model_var)
 
         tk.Frame(p_me, bg=bg_main, height=10).pack()
@@ -910,7 +915,7 @@ class JarvisGUI:
             s["show_reticle"] = t_ret.get()
             s["show_brackets"] = t_brk.get()
             s["auto_listen_after_reply"] = t_mic.get()
-            chosen_m = model_var.get().strip() or "qwen2.5:3b"
+            chosen_m = model_var.get().strip() or os.getenv("JARVIS_OLLAMA_MODEL") or ""
             s["ollama_model"] = chosen_m
             self.brain.model = chosen_m
             self.config.save_settings()
@@ -936,7 +941,9 @@ class JarvisGUI:
         color_var = tk.StringVar()
         apps_var = tk.StringVar()
         game_exe_var = tk.StringVar()
-        batla_quote_var = tk.StringVar(value=self.config.settings.get("batla_quote", "JA CHAT SEY KOUD JA"))
+        batla_quote_var = tk.StringVar(
+            value=self.config.settings.get("batla_quote") or os.getenv("JARVIS_BATLA_QUOTE") or ""
+        )
 
         gaming_card = tk.Frame(p_modes, bg=bg_main)
         styled_label(gaming_card, "Game Executable (.exe) for Gaming Mode:", top_pad=0)
@@ -998,7 +1005,9 @@ class JarvisGUI:
                 t_vram.set(cfg.get("unload_vram", True))
             elif m_name == "Batla":
                 batla_card.pack(fill=tk.X, before=shared_card, pady=(0, 6))
-                batla_quote_var.set(self.config.settings.get("batla_quote", "JA CHAT SEY KOUD JA"))
+                batla_quote_var.set(
+                    self.config.settings.get("batla_quote") or os.getenv("JARVIS_BATLA_QUOTE") or ""
+                )
 
         for m_name in ["Normal", "Gaming", "Productivity", "Batla"]:
             sp = HudPillButton(
@@ -1021,7 +1030,9 @@ class JarvisGUI:
                 m_cfg["current_game"] = game_exe_var.get().strip()
                 m_cfg["unload_vram"] = t_vram.get()
             elif m == "Batla":
-                self.config.settings["batla_quote"] = batla_quote_var.get().strip() or "JA CHAT SEY KOUD JA"
+                self.config.settings["batla_quote"] = (
+                    batla_quote_var.get().strip() or os.getenv("JARVIS_BATLA_QUOTE") or ""
+                )
 
             self.config.save_settings()
             if self.config.settings.get("active_mode") == m:
@@ -1102,7 +1113,10 @@ class JarvisGUI:
                 ent = styled_entry(dev_box, code_var, show="*")
 
                 def attempt_unlock(_=None):
-                    if code_var.get().strip() == "DEV_BLOCK":
+                    expected_code = str(
+                        self.config.settings.get("developer_secret_code", "")
+                    ).strip()
+                    if expected_code and code_var.get().strip() == expected_code:
                         self.config.settings["developer_mode_unlocked"] = True
                         self.config.save_settings()
                         self.modes.play_fx("arc_assemble")

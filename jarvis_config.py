@@ -1,26 +1,48 @@
 import json
 import os
 from datetime import datetime
+from pathlib import Path
 
-SETTINGS_FILE = "jarvis_settings.json"
-MEMORY_FILE = "jarvis_memory.json"
+
+def _load_dotenv() -> None:
+    env_path = Path(__file__).resolve().parent / ".env"
+    if not env_path.is_file():
+        return
+    try:
+        for line in env_path.read_text(encoding="utf-8").splitlines():
+            line = line.strip()
+            if not line or line.startswith("#") or "=" not in line:
+                continue
+            key, value = line.split("=", 1)
+            key = key.strip()
+            value = value.strip().strip('"').strip("'")
+            if key and key not in os.environ:
+                os.environ[key] = value
+    except Exception:
+        pass
+
+
+_load_dotenv()
+
+SETTINGS_FILE = os.getenv("JARVIS_SETTINGS_FILE") or "jarvis_settings.json"
+MEMORY_FILE = os.getenv("JARVIS_MEMORY_FILE") or "jarvis_memory.json"
 
 DEFAULT_SETTINGS = {
-    "address_as": "Boss",
+    "address_as": os.getenv("JARVIS_DEFAULT_ADDRESS") or "Boss",
     "active_mode": "Normal",
     "chat_speak_mode": "Speak",
     "sound_effects": True,
     "show_reticle": True,
     "show_brackets": True,
     "auto_listen_after_reply": False,
-    "ollama_model": "qwen2.5:3b",
+    "ollama_model": os.getenv("JARVIS_OLLAMA_MODEL") or "",
     "developer_mode_unlocked": False,
-    "developer_secret_code": "DEV_BLOCK",
+    "developer_secret_code": os.getenv("JARVIS_DEVELOPER_SECRET_CODE") or "",
     "dev_ui_theme": "default_sphere",
     "dev_dot_count": 84,
     "dev_pulse_intensity": 1.35,
     "dev_explode_amount": 0.65,
-    "batla_quote": "JA CHAT SEY KOUD JA",
+    "batla_quote": os.getenv("JARVIS_BATLA_QUOTE") or "",
     "intro_tweak": {
         "enabled": True,
         "persona_tone": "Sharp, grounded, witty companion with real engineering instincts",
@@ -60,12 +82,8 @@ DEFAULT_SETTINGS = {
 }
 
 DEFAULT_MEMORY = {
-    "last_work": "Custom Developer UI/UX Themes",
-    "recent_activities": [
-        "Added 4 interactive Developer UI/UX HUD themes",
-        "Secured Developer Mode with custom access key",
-        "Connected task engine to voice and text commands",
-    ],
+    "last_work": "",
+    "recent_activities": [],
     "notes": [],
 }
 
@@ -73,8 +91,11 @@ DEFAULT_MEMORY = {
 class JarvisConfig:
     def __init__(self):
         self.settings = self._load_json(SETTINGS_FILE, DEFAULT_SETTINGS)
-        # Always enforce the updated developer secret key
-        self.settings["developer_secret_code"] = "DEV_BLOCK"
+        env_code = os.getenv("JARVIS_DEVELOPER_SECRET_CODE", "").strip()
+        if env_code:
+            self.settings["developer_secret_code"] = env_code
+        else:
+            self.settings.setdefault("developer_secret_code", "")
         self.memory = self._load_json(MEMORY_FILE, DEFAULT_MEMORY)
 
     def _load_json(self, path, defaults):

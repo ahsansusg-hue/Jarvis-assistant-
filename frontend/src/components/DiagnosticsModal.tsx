@@ -52,6 +52,8 @@ interface DiagnosticsModalProps {
   onUnloadVram: () => void;
 }
 
+const DEFAULT_OLLAMA_MODEL = import.meta.env.VITE_JARVIS_OLLAMA_MODEL ?? "";
+
 const MODE_NAMES = ["Normal", "Gaming", "Productivity", "Batla"] as const;
 type ModeName = (typeof MODE_NAMES)[number];
 
@@ -179,7 +181,7 @@ export const DiagnosticsModal: React.FC<DiagnosticsModalProps> = ({
     "Welcome back, Boss. Last session we worked on: {last_work}."
   );
   const [introEnabled, setIntroEnabled] = useState<boolean>(true);
-  const [ollamaModel, setOllamaModel] = useState<string>("qwen2.5:3b");
+  const [ollamaModel, setOllamaModel] = useState<string>(DEFAULT_OLLAMA_MODEL);
   const [chatSpeakMode, setChatSpeakMode] = useState<string>("Speak");
   const [ideologyEnabled, setIdeologyEnabled] = useState<boolean>(true);
   const [proactiveIdeas, setProactiveIdeas] = useState<boolean>(true);
@@ -195,7 +197,7 @@ export const DiagnosticsModal: React.FC<DiagnosticsModalProps> = ({
   const [modesMap, setModesMap] = useState<Record<string, ModeConfig>>(
     DEFAULT_MODES
   );
-  const [batlaQuote, setBatlaQuote] = useState<string>("senpai");
+  const [batlaQuote, setBatlaQuote] = useState<string>("");
 
   // System & Developer state
   const [devUnlocked, setDevUnlocked] = useState<boolean>(false);
@@ -236,7 +238,7 @@ export const DiagnosticsModal: React.FC<DiagnosticsModalProps> = ({
     );
     setIntroEnabled(Boolean(intro.enabled ?? true));
     setOllamaModel(
-      String(settings.ollama_model ?? telemetry.ollamaModel ?? "qwen2.5:3b")
+      String(settings.ollama_model ?? telemetry.ollamaModel ?? DEFAULT_OLLAMA_MODEL)
     );
     setChatSpeakMode(String(settings.chat_speak_mode ?? "Speak"));
     setIdeologyEnabled(Boolean(ideology.enabled ?? true));
@@ -253,7 +255,7 @@ export const DiagnosticsModal: React.FC<DiagnosticsModalProps> = ({
     }
     setModesMap(mergedModes);
     setActiveMode(String(settings.active_mode ?? "Normal"));
-    setBatlaQuote(String(settings.batla_quote ?? "senpai"));
+    setBatlaQuote(String(settings.batla_quote ?? ""));
 
     setDevUnlocked(Boolean(settings.developer_mode_unlocked ?? false));
     setDevUiTheme(String(settings.dev_ui_theme ?? "default_sphere"));
@@ -457,7 +459,7 @@ export const DiagnosticsModal: React.FC<DiagnosticsModalProps> = ({
       show_reticle: showReticle,
       show_brackets: showBrackets,
       auto_listen_after_reply: autoListenAfterReply,
-      ollama_model: ollamaModel.trim() || "qwen2.5:3b",
+      ollama_model: ollamaModel.trim() || DEFAULT_OLLAMA_MODEL,
       developer_mode_unlocked: devUnlocked,
       dev_ui_theme: devUiTheme.trim() || "default_sphere",
       dev_core_style: devCoreStyle.trim() || "arc_reactor",

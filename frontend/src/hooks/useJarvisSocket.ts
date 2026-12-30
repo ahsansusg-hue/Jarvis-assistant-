@@ -1,5 +1,12 @@
 import { useCallback, useEffect, useRef, useState } from "react";
 import { browserAppLaunchAdapter } from "@/lib/appLauncher";
+import {
+  generateUuidV4,
+  getOrCreateDeviceId,
+  getStoredDeviceName,
+  getStoredPairingToken,
+  setStoredDeviceName,
+} from "@/lib/localConfig";
 import { formatTimestamp } from "@/lib/utils";
 import type {
   AckStatus,
@@ -21,17 +28,16 @@ import type {
 function resolveDefaultWsUrl(): string {
   const envUrl = import.meta.env.VITE_JARVIS_WS_URL;
   if (envUrl) return envUrl;
-  if (typeof window !== "undefined") {
+  if (typeof window !== "undefined" && window.location.hostname) {
     const proto = window.location.protocol === "https:" ? "wss" : "ws";
-    const host = window.location.hostname || "localhost";
-    return `${proto}://${host}:8765/ws`;
+    const port = import.meta.env.VITE_JARVIS_WS_PORT || "8765";
+    return `${proto}://${window.location.hostname}:${port}/ws`;
   }
-  return "ws://localhost:8765/ws";
+  return "";
 }
 
 const DEFAULT_WS_URL = resolveDefaultWsUrl();
-const DEVICE_ID_KEY = "jarvis_device_id";
-const DEVICE_NAME_KEY = "jarvis_device_name";
+const DEFAULT_OLLAMA_MODEL = import.meta.env.VITE_JARVIS_OLLAMA_MODEL || "";
 const DEFAULT_CLIENT_ALLOW: DeviceAction[] = ["open_app", "notify"];
 
 const DEFAULT_SETTINGS: JarvisSettings = {
@@ -42,8 +48,8 @@ const DEFAULT_SETTINGS: JarvisSettings = {
   show_reticle: true,
   show_brackets: true,
   auto_listen_after_reply: false,
-  ollama_model: "qwen2.5:3b",
-  batla_quote: "JA CHAT SEY KOUD JA",
+  ollama_model: DEFAULT_OLLAMA_MODEL,
+  batla_quote: "",
   modes: {
     Normal: {
       color: "#54ACBF",
@@ -100,7 +106,7 @@ const INITIAL_TELEMETRY: SystemTelemetry = {
   batteryPercent: 94,
   powerPlugged: true,
   ollamaOnline: false,
-  ollamaModel: "qwen2.5:3b",
+  ollamaModel: DEFAULT_OLLAMA_MODEL,
   timestamp: formatTimestamp(),
 };
 
@@ -117,24 +123,6 @@ const INITIAL_HISTORY: TelemetryHistory = {
   gpu: [10, 12, 15, 11, 16, 13, 18, 14, 12, 14.0],
   disk: [60, 60, 61, 61, 61, 61, 61, 61, 61, 61.5],
 };
-
-function generateUuidV4(): string {
-  if (typeof crypto !== "undefined" && typeof crypto.randomUUID === "function") {
-    return crypto.randomUUID();
-  }
-  const bytes = new Uint8Array(16);
-  if (typeof crypto !== "undefined" && typeof crypto.getRandomValues === "function") {
-    crypto.getRandomValues(bytes);
-  } else {
-    for (let i = 0; i < 16; i += 1) {
-      bytes[i] = Math.floor(Math.random() * 256);
-    }
-  }
-  bytes[6] = (bytes[6] & 0x0f) | 0x40;
-  bytes[8] = (bytes[8] & 0x3f) | 0x80;
-  const hex = Array.from(bytes, (b) => b.toString(16).padStart(2, "0")).join("");
-  return `${hex.slice(0, 8)}-${hex.slice(8, 12)}-${hex.slice(12, 16)}-${hex.slice(16, 20)}-${hex.slice(20)}`;
-}
 
 function detectDeviceRole(): DeviceRole {
   if (typeof window === "undefined") return "other";
@@ -156,19 +144,6 @@ function detectPlatformLabel(): string {
   return "Browser";
 }
 
-function getOrCreateDeviceId(): string {
-  if (typeof window === "undefined") return "00000000-0000-4000-8000-000000000000";
-  try {
-    const existing = window.localStorage.getItem(DEVICE_ID_KEY);
-    if (existing && existing.trim()) return existing.trim();
-    const created = generateUuidV4();
-    window.localStorage.setItem(DEVICE_ID_KEY, created);
-    return created;
-  } catch {
-    return generateUuidV4();
-  }
-}
-
 function getOrCreateDeviceName(role: DeviceRole): string {
   const fallback =
     role === "mobile"
@@ -176,15 +151,7 @@ function getOrCreateDeviceName(role: DeviceRole): string {
       : role === "desktop"
         ? "Desktop Client"
         : "Client Node";
-  if (typeof window === "undefined") return fallback;
-  try {
-    const existing = window.localStorage.getItem(DEVICE_NAME_KEY);
-    if (existing && existing.trim()) return existing.trim();
-    window.localStorage.setItem(DEVICE_NAME_KEY, fallback);
-    return fallback;
-  } catch {
-    return fallback;
-  }
+  return getStoredDeviceName(fallback);
 }
 
 function inferCommandAction(text: string): DeviceAction {
@@ -397,6 +364,7 @@ export function useJarvisSocket({
           role: roleRef.current,
           platform: platformRef.current,
           allow: localAllowRef.current,
+          pairing_token: getStoredPairingToken(),
         })
       );
     },
@@ -496,11 +464,7 @@ export function useJarvisSocket({
                     if (self.name && self.name !== localDeviceNameRef.current) {
                       localDeviceNameRef.current = self.name;
                       setLocalDeviceName(self.name);
-                      try {
-                        window.localStorage.setItem(DEVICE_NAME_KEY, self.name);
-                      } catch {
-                        // Ignore storage errors
-                      }
+                      setStoredDeviceName(self.name);
                     }
                   }
                 }
@@ -873,11 +837,7 @@ export function useJarvisSocket({
           const cleanName = selfCfg.name.trim();
           localDeviceNameRef.current = cleanName;
           setLocalDeviceName(cleanName);
-          try {
-            window.localStorage.setItem(DEVICE_NAME_KEY, cleanName);
-          } catch {
-            // Ignore storage errors
-          }
+          setStoredDeviceName(cleanName);
         }
         if (Array.isArray(selfCfg.allow)) {
           localAllowRef.current = selfCfg.allow;
@@ -1039,8 +999,8 @@ export function useJarvisSocket({
       }
 
       if (activeMode === "Batla") {
-        const quote = settings.batla_quote || "JA CHAT SEY KOUD JA";
-        if (!lower.includes(quote.toLowerCase()) && text.split(" ").length >= 5) {
+        const quote = settings.batla_quote || "";
+        if (quote && !lower.includes(quote.toLowerCase()) && text.split(" ").length >= 5) {
           appendLog(
             "JRV",
             `Gatekeeper lock active, ${addr}. Include "${quote}" to unlock full reasoning.`

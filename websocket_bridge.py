@@ -10,6 +10,7 @@ from __future__ import annotations
 
 import asyncio
 import glob
+import hmac
 import json
 import os
 import platform
@@ -59,14 +60,17 @@ def now_hms() -> str:
 
 
 def _detect_local_ipv4() -> str:
+    override = (os.getenv("JARVIS_LAN_ADDRESS") or "").strip()
+    if override:
+        return override
     try:
-        sock = socket.socket(socket.AF_INET, socket.SOCK_DGRAM)
-        sock.connect(("8.8.8.8", 80))
-        ip = sock.getsockname()[0]
-        sock.close()
-        return ip
+        for info in socket.getaddrinfo(socket.gethostname(), None, socket.AF_INET):
+            addr = str(info[4][0])
+            if addr and not addr.startswith("127."):
+                return addr
     except Exception:
-        return "127.0.0.1"
+        pass
+    return ""
 
 
 def _detect_host_platform() -> str:
@@ -185,7 +189,7 @@ class JarvisBridgeRuntime:
         self.config = JarvisConfig()
         self.task_engine = TaskEngine(filename="tasks.json")
         self.system = JarvisSystem()
-        model_name = self.config.settings.get("ollama_model", "qwen2.5:3b")
+        model_name = self.config.settings.get("ollama_model") or os.getenv("JARVIS_OLLAMA_MODEL") or ""
         self.brain = JarvisBrain(task_engine=self.task_engine, model=model_name)
         self.mode_engine = JarvisModeEngine(self.config, self.system, self.brain)
 
@@ -204,6 +208,7 @@ class JarvisBridgeRuntime:
         self._pending_pings: Dict[str, tuple[WebSocket, float]] = {}
         self._pending_acks: Dict[str, tuple[Optional[WebSocket], str, str, float]] = {}
         self.host_lan_ip = _detect_local_ipv4()
+        self.pairing_token = (os.getenv("JARVIS_PAIRING_TOKEN") or "").strip()
 
         # Dynamic UUID for the bridge host process (zero hardcoded device names/IDs)
         host_id = str(self.config.settings.get("host_device_id") or "").strip()
@@ -1361,6 +1366,19 @@ async def websocket_endpoint(websocket: WebSocket) -> None:
                 continue
 
             if msg_type == "register":
+                if runtime.pairing_token:
+                    provided = str(payload.get("pairing_token") or "")
+                    if not hmac.compare_digest(provided, runtime.pairing_token):
+                        await websocket.send_text(
+                            json.dumps(
+                                {
+                                    "type": "error",
+                                    "message": "Pairing token rejected.",
+                                    "timestamp": now_hms(),
+                                }
+                            )
+                        )
+                        continue
                 runtime.register_peer(
                     websocket=websocket,
                     device_id=str(payload.get("device_id", "")),
@@ -1636,7 +1654,9 @@ async def websocket_endpoint(websocket: WebSocket) -> None:
 
 
 if __name__ == "__main__":
+    bridge_host = os.getenv("JARVIS_BRIDGE_HOST") or "0.0.0.0"
+    bridge_port = int(os.getenv("JARVIS_BRIDGE_PORT") or "8765")
     print("==================================================")
-    print("  J.A.R.V.I.S. // TELEMETRY BRIDGE (:8765)        ")
+    print(f"  J.A.R.V.I.S. // TELEMETRY BRIDGE (: {bridge_port})        ")
     print("==================================================")
-    uvicorn.run(app, host="0.0.0.0", port=8765, log_level="info")
+    uvicorn.run(app, host=bridge_host, port=bridge_port, log_level="info")

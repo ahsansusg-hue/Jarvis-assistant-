@@ -20,7 +20,7 @@ def main():
     system = JarvisSystem()
     brain = JarvisBrain(
         task_engine=task_engine,
-        model=config.settings.get("ollama_model", "qwen2.5:3b"),
+        model=config.settings.get("ollama_model", ""),
     )
     mode_engine = JarvisModeEngine(config, system, brain)
 

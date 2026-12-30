@@ -1,11 +1,13 @@
 import React, { useCallback, useEffect, useState } from "react";
 import { DiagnosticsModal } from "@/components/DiagnosticsModal";
+import { FirstRunSetup } from "@/components/FirstRunSetup";
 import { MobileHud } from "@/components/MobileHud";
 import { TelemetryCommandPanel } from "@/components/TelemetryCommandPanel";
 import { TopNavBar } from "@/components/TopNavBar";
 import { CadCoreViewport } from "@/components/viewport/CadCoreViewport";
 import { ModeProvider, useModeColor } from "@/context/ModeContext";
 import { useJarvisSocket } from "@/hooks/useJarvisSocket";
+import { hasCompletedSetup } from "@/lib/localConfig";
 import { cn } from "@/lib/utils";
 import type { CoreGeometry, JarvisSettings, StackState } from "@/types/jarvis";
 
@@ -237,6 +239,18 @@ const HudWorkspace: React.FC = () => {
 };
 
 export function App() {
+  const [setupComplete, setSetupComplete] = useState<boolean>(() =>
+    hasCompletedSetup()
+  );
+
+  if (!setupComplete) {
+    return (
+      <ModeProvider initialMode="Normal">
+        <FirstRunSetup onComplete={() => setSetupComplete(true)} />
+      </ModeProvider>
+    );
+  }
+
   return (
     <ModeProvider initialMode="Normal">
       <HudWorkspace />
