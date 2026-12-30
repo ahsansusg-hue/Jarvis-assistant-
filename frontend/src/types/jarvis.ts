@@ -18,7 +18,9 @@ export type DeviceAction =
   | "open_app"
   | "notify"
   | "spoken_task"
-  | "cross_unlock";
+  | "cross_unlock"
+  | "device_lock"
+  | "device_unlock";
 
 export type AckStatus = "ok" | "denied" | "error";
 
@@ -34,6 +36,14 @@ export interface RegisteredDevice {
   is_host?: boolean;
   last_heartbeat: string;
   last_ping_ms?: number | null;
+  mode?: JarvisMode | string;
+  battery?: number | null;
+  charging?: boolean | null;
+  cpu?: number | null;
+  ram?: number | null;
+  active_window?: string;
+  status?: string;
+  locked?: boolean | null;
 }
 
 export interface CommandEnvelope {
@@ -112,6 +122,8 @@ export interface LogEntry {
   level: LogLevel;
   message: string;
   createdAtMs?: number;
+  actionUrl?: string;
+  actionLabel?: string;
 }
 
 export interface ModePalette {
@@ -149,6 +161,8 @@ export interface WsInboundMessage {
     | "device_ping"
     | "device_pong"
     | "command"
+    | "device_lock"
+    | "device_unlock"
     | "ack"
     | "apps_list"
     | "error";

@@ -1,10 +1,53 @@
 import glob
 import os
 import platform
+import re
 import subprocess
 import webbrowser
 
 import psutil
+
+COMMON_WEB_URLS = {
+    "youtube": ("https://www.youtube.com", "YouTube"),
+    "yt": ("https://www.youtube.com", "YouTube"),
+    "github": ("https://github.com", "GitHub"),
+    "spotify": ("https://open.spotify.com", "Spotify"),
+    "maps": ("https://maps.google.com", "Google Maps"),
+    "calendar": ("https://calendar.google.com", "Calendar"),
+}
+
+COMMON_WINDOWS_APPS = {
+    "chrome": ("chrome.exe", "Chrome"),
+    "google chrome": ("chrome.exe", "Chrome"),
+    "vscode": ("code", "VS Code"),
+    "vs code": ("code", "VS Code"),
+    "visual studio code": ("code", "VS Code"),
+    "code": ("code", "VS Code"),
+    "notepad": ("notepad.exe", "Notepad"),
+    "calculator": ("calc.exe", "Calculator"),
+    "calc": ("calc.exe", "Calculator"),
+    "explorer": ("explorer.exe", "File Explorer"),
+    "file explorer": ("explorer.exe", "File Explorer"),
+    "files": ("explorer.exe", "File Explorer"),
+    "cmd": ("cmd.exe", "Command Prompt"),
+    "command prompt": ("cmd.exe", "Command Prompt"),
+    "powershell": ("powershell.exe", "PowerShell"),
+    "power shell": ("powershell.exe", "PowerShell"),
+    "terminal": ("wt.exe", "Terminal"),
+    "settings": ("ms-settings:", "Settings"),
+    "system settings": ("ms-settings:", "Settings"),
+}
+
+_TRAILING_TARGET_RE = re.compile(
+    r"\s+on\s+(?:the\s+|my\s+)?(?:mobile\s+client|phone|mobile|android|handset|laptop|pc|desktop|computer|windows|host|this\s+device|both(?:\s+devices)?)$",
+    flags=re.IGNORECASE,
+)
+
+
+def _normalize_app_token(raw: str) -> str:
+    cleaned = (raw or "").strip().strip('"').strip("'").rstrip(".!?")
+    cleaned = _TRAILING_TARGET_RE.sub("", cleaned).strip()
+    return cleaned
 
 
 class JarvisSystem:
@@ -65,21 +108,58 @@ class JarvisSystem:
 
     @staticmethod
     def open_app(app_name):
-        """Universal launcher that dynamically resolves any app on the host."""
-        app_name = app_name.strip()
+        """Universal launcher mapping common desktop/web apps with safe fallbacks."""
+        app_name = _normalize_app_token(app_name)
         app_lower = app_name.lower()
+        if not app_lower:
+            return "Notice: Empty application target."
 
         try:
-            if "youtube" in app_lower:
-                webbrowser.open("https://www.youtube.com")
-                return "Opening YouTube."
-            if "github" in app_lower:
-                webbrowser.open("https://github.com")
-                return "Opening GitHub."
+            # Direct URL or known web app fallback
+            if re.match(r"^https?://", app_lower):
+                webbrowser.open(app_name)
+                return f"Opening {app_name}."
+            if app_lower in COMMON_WEB_URLS:
+                url, label = COMMON_WEB_URLS[app_lower]
+                webbrowser.open(url)
+                return f"Opening {label} ({url})."
 
+            # Direct filesystem path
             if os.path.exists(app_name):
                 JarvisSystem._launch_target(app_name)
-                return f"Successfully launched target path: '{app_name}'."
+                return f"Launched '{app_name}'."
+
+            # Common desktop apps (Windows safe handlers + shortcut fallback)
+            if app_lower in COMMON_WINDOWS_APPS:
+                target_cmd, label = COMMON_WINDOWS_APPS[app_lower]
+                if platform.system() == "Windows":
+                    try:
+                        if target_cmd.startswith("ms-"):
+                            os.startfile(target_cmd)
+                        elif target_cmd == "code":
+                            subprocess.Popen(
+                                ["cmd", "/c", "code"],
+                                stdout=subprocess.DEVNULL,
+                                stderr=subprocess.DEVNULL,
+                            )
+                        else:
+                            subprocess.Popen(
+                                [target_cmd],
+                                stdout=subprocess.DEVNULL,
+                                stderr=subprocess.DEVNULL,
+                            )
+                        return f"Opening {label}."
+                    except Exception:
+                        shortcut = JarvisSystem._find_shortcut(label) or JarvisSystem._find_shortcut(app_lower)
+                        if shortcut:
+                            JarvisSystem._launch_target(shortcut)
+                            return f"Opening {label}."
+                        if app_lower == "terminal":
+                            subprocess.Popen(["powershell.exe"], stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+                            return "Opening PowerShell."
+                else:
+                    JarvisSystem._launch_target(target_cmd)
+                    return f"Opening {label}."
 
             shortcut_path = JarvisSystem._find_shortcut(app_name)
             if shortcut_path:
@@ -98,9 +178,6 @@ class JarvisSystem:
     def get_system_status():
         """Returns real-time CPU, RAM, GPU VRAM, and battery telemetry."""
         try:
-            import psutil
-            import subprocess
-
             cpu_pct = psutil.cpu_percent(interval=0.4)
             ram = psutil.virtual_memory()
             ram_used_gb = ram.used / (1024 ** 3)

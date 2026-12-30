@@ -131,10 +131,20 @@ export const MobileHud: React.FC<MobileHudProps> = ({
     [devices, localDeviceId]
   );
   const activeTargetLabel = useMemo(() => {
-    if (!targetDevice || targetDevice === "local") return "LOCAL";
+    if (!targetDevice || targetDevice === "auto") return "AUTO";
+    if (targetDevice === "local") return "LOCAL";
+    if (targetDevice === "desktop") return "DESKTOP";
+    if (targetDevice === "mobile") return "MOBILE";
     const found = devices.find((d) => d.device_id === targetDevice);
     return (found?.name || targetDevice).toUpperCase();
   }, [devices, targetDevice]);
+
+  const cycleHeaderTarget = () => {
+    const order: TargetDevice[] = ["auto", "desktop", "local"];
+    const idx = order.indexOf(targetDevice || "auto");
+    const next = order[(idx + 1) % order.length];
+    onTargetDeviceChange(next);
+  };
 
   return (
     <div className="flex h-dvh w-screen flex-col overflow-hidden bg-canvas text-foreground lg:hidden">
@@ -176,9 +186,14 @@ export const MobileHud: React.FC<MobileHudProps> = ({
               <span className="font-semibold text-[var(--hud-ink-secondary)]">
                 EVENT LOG
               </span>
-              <span className="max-w-[55%] truncate">
+              <button
+                type="button"
+                onClick={cycleHeaderTarget}
+                aria-label="Cycle command routing target"
+                className="max-w-[60%] truncate border border-struct bg-panel px-1.5 py-0.5 text-[9px] uppercase tracking-[0.12em] text-foreground active:bg-panel-elevated"
+              >
                 TARGET: {activeTargetLabel}
-              </span>
+              </button>
             </div>
 
             <ScrollArea className="min-h-0 flex-1 bg-canvas px-3 py-2.5">
@@ -199,9 +214,19 @@ export const MobileHud: React.FC<MobileHudProps> = ({
                     >
                       {entry.level}
                     </span>
-                    <span className="min-w-0 flex-1 break-words text-foreground">
-                      {entry.message}
-                    </span>
+                    <div className="min-w-0 flex-1 break-words text-foreground">
+                      <span>{entry.message}</span>
+                      {entry.actionUrl && (
+                        <a
+                          href={entry.actionUrl}
+                          target="_blank"
+                          rel="noopener noreferrer"
+                          className="mt-1 inline-flex w-fit items-center border border-primary bg-panel px-2 py-0.5 text-[10px] font-medium uppercase tracking-[0.1em] text-primary"
+                        >
+                          {entry.actionLabel || "OPEN LINK"}
+                        </a>
+                      )}
+                    </div>
                   </div>
                 ))}
                 <div ref={logEndRef} />
@@ -448,47 +473,54 @@ export const MobileHud: React.FC<MobileHudProps> = ({
 
               <Separator />
 
-              {/* Dynamic Target Selector: LOCAL + Registered Peers */}
+              {/* Dynamic Target Selector: AUTO / DESKTOP / LOCAL + Registered Peers */}
               <div className="flex flex-col gap-1.5">
                 <span className="truncate text-[9px] font-semibold uppercase tracking-[0.14em] text-[var(--hud-ink-muted)]">
                   TARGET: {activeTargetLabel}
                 </span>
-                <div className="grid grid-cols-2 gap-1.5">
-                  <Button
-                    type="button"
-                    variant="outline"
-                    size="sm"
-                    className={cn(
-                      "h-9",
-                      (!targetDevice || targetDevice === "local") &&
-                        "border-primary bg-panel-elevated text-primary"
-                    )}
-                    onClick={() => onTargetDeviceChange("local")}
-                  >
-                    LOCAL
-                  </Button>
-                  {peerOptions.map((peer) => {
-                    const selected = targetDevice === peer.device_id;
-                    return (
-                      <Button
-                        key={peer.device_id}
-                        type="button"
-                        variant="outline"
-                        size="sm"
-                        className={cn(
-                          "h-9 truncate",
-                          selected &&
-                            "border-primary bg-panel-elevated text-primary"
-                        )}
-                        onClick={() => onTargetDeviceChange(peer.device_id)}
-                      >
-                        <span className="truncate">
-                          {peer.name.toUpperCase()}
-                        </span>
-                      </Button>
-                    );
-                  })}
+                <div className="grid grid-cols-3 gap-1.5">
+                  {(["auto", "desktop", "local"] as TargetDevice[]).map((opt) => (
+                    <Button
+                      key={opt}
+                      type="button"
+                      variant="outline"
+                      size="sm"
+                      className={cn(
+                        "h-9",
+                        (targetDevice || "auto") === opt &&
+                          "border-primary bg-panel-elevated text-primary"
+                      )}
+                      onClick={() => onTargetDeviceChange(opt)}
+                    >
+                      {opt.toUpperCase()}
+                    </Button>
+                  ))}
                 </div>
+                {peerOptions.length > 0 && (
+                  <div className="grid grid-cols-2 gap-1.5">
+                    {peerOptions.map((peer) => {
+                      const selected = targetDevice === peer.device_id;
+                      return (
+                        <Button
+                          key={peer.device_id}
+                          type="button"
+                          variant="outline"
+                          size="sm"
+                          className={cn(
+                            "h-9 truncate",
+                            selected &&
+                              "border-primary bg-panel-elevated text-primary"
+                          )}
+                          onClick={() => onTargetDeviceChange(peer.device_id)}
+                        >
+                          <span className="truncate">
+                            {peer.name.toUpperCase()}
+                          </span>
+                        </Button>
+                      );
+                    })}
+                  </div>
+                )}
               </div>
             </div>
           </ScrollArea>

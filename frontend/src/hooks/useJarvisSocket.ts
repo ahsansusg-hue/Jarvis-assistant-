@@ -1,5 +1,7 @@
 import { useCallback, useEffect, useRef, useState } from "react";
 import { browserAppLaunchAdapter } from "@/lib/appLauncher";
+import type { ToastMessage, ToastTone } from "@/components/ToastHost";
+import { parseTargetCommand } from "@/lib/targetParser";
 import {
   generateUuidV4,
   getOrCreateDeviceId,
@@ -154,25 +156,6 @@ function getOrCreateDeviceName(role: DeviceRole): string {
   return getStoredDeviceName(fallback);
 }
 
-function inferCommandAction(text: string): DeviceAction {
-  const lower = text.trim().toLowerCase();
-  if (
-    lower.startsWith("unlock ") ||
-    lower.startsWith("lock ") ||
-    lower === "unlock" ||
-    lower === "lock"
-  ) {
-    return "cross_unlock";
-  }
-  if (lower.startsWith("notify ") || lower.startsWith("alert ")) {
-    return "notify";
-  }
-  if (lower.startsWith("open ") || lower.startsWith("launch ")) {
-    return "open_app";
-  }
-  return "spoken_task";
-}
-
 function extractAppTarget(text: string, payload?: Record<string, unknown>): string {
   const fromPayload = payload && typeof payload.app === "string" ? payload.app.trim() : "";
   if (fromPayload) return fromPayload;
@@ -186,14 +169,59 @@ function extractAppTarget(text: string, payload?: Record<string, unknown>): stri
   return clean;
 }
 
-function makeLog(level: LogLevel, message: string, timestamp?: string): LogEntry {
+function makeLog(
+  level: LogLevel,
+  message: string,
+  timestamp?: string,
+  meta?: { actionUrl?: string; actionLabel?: string }
+): LogEntry {
   return {
     id: `${Date.now()}-${Math.random().toString(36).slice(2, 7)}`,
     timestamp: timestamp || formatTimestamp(),
     level,
     message,
     createdAtMs: Date.now(),
+    actionUrl: meta?.actionUrl,
+    actionLabel: meta?.actionLabel,
   };
+}
+
+interface NativeBridgeHook {
+  lock?: () => Promise<boolean> | boolean;
+  unlock?: () => Promise<boolean> | boolean;
+}
+
+interface SpeechRecognitionResultEventLike {
+  results?: ArrayLike<ArrayLike<{ transcript: string }>>;
+}
+
+interface SpeechRecognitionErrorEventLike {
+  error?: string;
+}
+
+interface SpeechRecognitionLike {
+  lang: string;
+  interimResults: boolean;
+  maxAlternatives: number;
+  onresult: ((event: SpeechRecognitionResultEventLike) => void) | null;
+  onerror: ((event: SpeechRecognitionErrorEventLike) => void) | null;
+  onend: (() => void) | null;
+  start: () => void;
+  stop: () => void;
+  abort?: () => void;
+}
+
+type SpeechRecognitionCtor = new () => SpeechRecognitionLike;
+
+interface BatteryManagerLike {
+  level: number;
+  charging: boolean;
+}
+
+function getNativeBridge(): NativeBridgeHook | undefined {
+  if (typeof window === "undefined") return undefined;
+  return (window as unknown as { __JARVIS_NATIVE__?: NativeBridgeHook })
+    .__JARVIS_NATIVE__;
 }
 
 interface UseJarvisSocketOptions {
@@ -222,8 +250,6 @@ export function useJarvisSocket({
   devicesRef.current = devices;
 
   const [logs, setLogs] = useState<LogEntry[]>(() => [
-    makeLog("SYS", "HUD INITIALIZED (LOCAL STANDBY)"),
-    makeLog("SYS", `TARGET SOCKET: ${DEFAULT_WS_URL}`),
     makeLog("JRV", "Instrumentation ready, Boss."),
   ]);
   const [isSpeaking, setIsSpeaking] = useState(false);
@@ -235,7 +261,14 @@ export function useJarvisSocket({
   const [localDeviceName, setLocalDeviceName] = useState<string>(() =>
     getOrCreateDeviceName(detectDeviceRole())
   );
-  const [targetDevice, setTargetDevice] = useState<TargetDevice>("local");
+  const [targetDevice, setTargetDevice] = useState<TargetDevice>("auto");
+  const [toast, setToast] = useState<ToastMessage | null>(null);
+  const toastTimerRef = useRef<number | null>(null);
+  const batteryStateRef = useRef<{ battery: number | null; charging: boolean | null }>({
+    battery: null,
+    charging: null,
+  });
+  const speechRecRef = useRef<SpeechRecognitionLike | null>(null);
 
   const deviceIdRef = useRef<string>(getOrCreateDeviceId());
   const roleRef = useRef<DeviceRole>(role);
@@ -276,12 +309,36 @@ export function useJarvisSocket({
   const onModeSyncRef = useRef(onModeSync);
   onModeSyncRef.current = onModeSync;
 
+  const showToast = useCallback((rawText: string, tone: ToastTone = "ok") => {
+    const clean = rawText.replace(/\s+/g, " ").trim();
+    if (!clean) return;
+    if (toastTimerRef.current) {
+      window.clearTimeout(toastTimerRef.current);
+      toastTimerRef.current = null;
+    }
+    setToast({
+      id: `${Date.now()}-${Math.random().toString(36).slice(2, 6)}`,
+      text: clean,
+      tone,
+    });
+    toastTimerRef.current = window.setTimeout(() => {
+      toastTimerRef.current = null;
+      setToast(null);
+    }, 3000);
+  }, []);
+
   const appendLog = useCallback(
-    (level: LogLevel, message: string, timestamp?: string) => {
+    (
+      level: LogLevel,
+      message: string,
+      timestamp?: string,
+      meta?: { actionUrl?: string; actionLabel?: string }
+    ) => {
       const cleanMsg = message.trim();
       if (!cleanMsg) return;
       const now = Date.now();
       if (
+        !meta?.actionUrl &&
         lastLogRef.current.message === cleanMsg &&
         now - lastLogRef.current.atMs < 1000
       ) {
@@ -289,19 +346,30 @@ export function useJarvisSocket({
       }
       lastLogRef.current = { message: cleanMsg, atMs: now };
 
+      // Route SYS, MOD, and [ACK OK] to bottom-center toast instead of side panel
+      const isAckOk = /^\[ACK OK\]/i.test(cleanMsg);
+      if (level === "SYS" || level === "MOD" || isAckOk) {
+        const toastText = isAckOk ? cleanMsg.replace(/^\[ACK OK\]\s*/i, "") : cleanMsg;
+        const tone: ToastTone = level === "ERR" ? "error" : level === "MOD" ? "warn" : "ok";
+        showToast(toastText, tone);
+        return;
+      }
+
+      // Only CMD, JRV, and real unrecoverable ERR go to side panel
       setLogs((prev) => {
         const tail = prev[prev.length - 1];
         if (
+          !meta?.actionUrl &&
           tail &&
           tail.message === cleanMsg &&
           now - (tail.createdAtMs ?? 0) < 1000
         ) {
           return prev;
         }
-        return [...prev.slice(-149), makeLog(level, cleanMsg, timestamp)];
+        return [...prev.slice(-149), makeLog(level, cleanMsg, timestamp, meta)];
       });
     },
-    []
+    [showToast]
   );
 
   const pushTelemetrySample = useCallback((snap: SystemTelemetry) => {
@@ -353,6 +421,20 @@ export function useJarvisSocket({
     return match?.name || id;
   }, []);
 
+  const buildClientState = useCallback(() => {
+    const hidden =
+      typeof document !== "undefined" ? Boolean(document.hidden) : false;
+    return {
+      mode: activeModeRef.current,
+      battery: batteryStateRef.current.battery,
+      charging: batteryStateRef.current.charging,
+      status: hidden ? "background" : "active",
+      active_window:
+        typeof document !== "undefined" ? document.title || "JARVIS HUD" : "",
+      locked: hidden ? true : false,
+    };
+  }, []);
+
   const sendRegister = useCallback(
     (ws: WebSocket, overrideName?: string) => {
       const nameToSend = (overrideName ?? localDeviceNameRef.current).trim() || "Client Node";
@@ -365,11 +447,47 @@ export function useJarvisSocket({
           platform: platformRef.current,
           allow: localAllowRef.current,
           pairing_token: getStoredPairingToken(),
+          state: buildClientState(),
         })
       );
     },
-    []
+    [buildClientState]
   );
+
+  // Track mobile/browser battery & visibility for live peer-state Q&A
+  useEffect(() => {
+    if (typeof navigator !== "undefined" && "getBattery" in navigator) {
+      const nav = navigator as Navigator & {
+        getBattery?: () => Promise<BatteryManagerLike>;
+      };
+      nav
+        .getBattery?.()
+        .then((bm) => {
+          batteryStateRef.current = {
+            battery: Math.round(bm.level * 100),
+            charging: Boolean(bm.charging),
+          };
+          sendWs({
+            type: "state_update",
+            device_id: deviceIdRef.current,
+            state: buildClientState(),
+          });
+        })
+        .catch(() => {
+          // Battery API unavailable
+        });
+    }
+
+    const onVisibility = () => {
+      sendWs({
+        type: "state_update",
+        device_id: deviceIdRef.current,
+        state: buildClientState(),
+      });
+    };
+    document.addEventListener("visibilitychange", onVisibility);
+    return () => document.removeEventListener("visibilitychange", onVisibility);
+  }, [buildClientState, sendWs]);
 
   useEffect(() => {
     let disposed = false;
@@ -421,6 +539,7 @@ export function useJarvisSocket({
                 JSON.stringify({
                   type: "heartbeat",
                   device_id: deviceIdRef.current,
+                  state: buildClientState(),
                 })
               );
             }
@@ -506,22 +625,43 @@ export function useJarvisSocket({
                 const pending = cmdId ? pendingCommandsRef.current.get(cmdId) : undefined;
                 if (cmdId) pendingCommandsRef.current.delete(cmdId);
                 const status = msg.status || "error";
-                const devLabel = msg.device_id
-                  ? getDeviceLabel(msg.device_id)
-                  : pending?.target || "peer";
+                const devLabel = (
+                  msg.device_id
+                    ? getDeviceLabel(msg.device_id)
+                    : pending?.target || "peer"
+                ).toUpperCase();
                 const detail = msg.detail || "No detail returned.";
-                const level: LogLevel =
-                  status === "ok" ? "SYS" : status === "denied" ? "MOD" : "ERR";
+
+                if (status === "ok") {
+                  // Suppress [ACK OK] log spam — surface clean 3s toast instead
+                  const openMatch = detail.match(/^opening\s+([a-z0-9 ._()-]+)/i);
+                  const shortText = openMatch
+                    ? `${openMatch[1].trim().toUpperCase()} · OPENED`
+                    : `${devLabel} · OK`;
+                  showToast(shortText, "ok");
+                  break;
+                }
+
+                const level: LogLevel = status === "denied" ? "MOD" : "ERR";
                 appendLog(
                   level,
                   `[ACK ${status.toUpperCase()}] ${devLabel}: ${detail}`,
                   msg.timestamp
                 );
+                showToast(
+                  `${devLabel} · ${status.toUpperCase()}`,
+                  status === "denied" ? "warn" : "error"
+                );
                 break;
               }
-              case "command": {
+              case "command":
+              case "device_lock":
+              case "device_unlock": {
                 const cmdId = msg.id || generateUuidV4();
-                const action: DeviceAction = msg.action || "notify";
+                const action: DeviceAction =
+                  msg.type === "device_lock" || msg.type === "device_unlock"
+                    ? msg.type
+                    : msg.action || "notify";
                 const cmdPayload = msg.payload || {};
                 const cmdText =
                   typeof cmdPayload.text === "string"
@@ -549,8 +689,12 @@ export function useJarvisSocket({
                   (d) => d.device_id === deviceIdRef.current
                 );
                 const allowList = selfEntry?.allow ?? localAllowRef.current;
+                const actionAllowed =
+                  allowList.includes(action) ||
+                  ((action === "device_lock" || action === "device_unlock") &&
+                    allowList.includes("cross_unlock"));
 
-                if (!allowList.includes(action)) {
+                if (!actionAllowed) {
                   const detail = `Action '${action}' disabled in local allowlist.`;
                   appendLog("MOD", `[FROM ${fromLabel}] ${detail}`, msg.timestamp);
                   sendAck("denied", detail);
@@ -558,19 +702,73 @@ export function useJarvisSocket({
                 }
 
                 if (action === "open_app") {
-                  const appName = extractAppTarget(cmdText, cmdPayload);
+                  const parsedIncoming = parseTargetCommand(
+                    cmdText || extractAppTarget(cmdText, cmdPayload),
+                    devicesRef.current
+                  );
+                  const appName =
+                    (typeof cmdPayload.app === "string" && cmdPayload.app.trim()) ||
+                    parsedIncoming.app ||
+                    extractAppTarget(parsedIncoming.command, cmdPayload);
                   const res = browserAppLaunchAdapter.launch({
                     app: appName,
                     role: roleRef.current,
                     platform: platformRef.current,
                     allowed: true,
                   });
-                  appendLog(
-                    res.status === "ok" ? "SYS" : "ERR",
-                    `[FROM ${fromLabel}] ${res.detail}`,
-                    msg.timestamp
-                  );
+                  if (res.toastText) {
+                    showToast(
+                      res.toastText,
+                      res.status === "ok"
+                        ? res.blocked
+                          ? "warn"
+                          : "ok"
+                        : res.status === "denied"
+                          ? "warn"
+                          : "error"
+                    );
+                  }
+                  if (res.fallbackUrl || res.status !== "ok") {
+                    appendLog(
+                      res.status === "ok" ? "SYS" : "ERR",
+                      res.detail,
+                      msg.timestamp,
+                      res.fallbackUrl
+                        ? {
+                            actionUrl: res.fallbackUrl,
+                            actionLabel: res.fallbackLabel,
+                          }
+                        : undefined
+                    );
+                  }
                   sendAck(res.status, res.detail);
+                  break;
+                }
+
+                if (action === "device_lock" || action === "device_unlock") {
+                  const native = getNativeBridge();
+                  const isLock = action === "device_lock";
+                  const hook = isLock ? native?.lock : native?.unlock;
+                  if (typeof hook === "function") {
+                    Promise.resolve(hook())
+                      .then((ok) => {
+                        const detail = ok
+                          ? `Native bridge completed ${isLock ? "lock" : "unlock"}.`
+                          : `Native bridge declined ${isLock ? "lock" : "unlock"}.`;
+                        appendLog(ok ? "SYS" : "ERR", `[FROM ${fromLabel}] ${detail}`, msg.timestamp);
+                        sendAck(ok ? "ok" : "error", detail);
+                      })
+                      .catch((err) => {
+                        const detail = `Native ${isLock ? "lock" : "unlock"} error: ${err instanceof Error ? err.message : String(err)}`;
+                        appendLog("ERR", `[FROM ${fromLabel}] ${detail}`, msg.timestamp);
+                        sendAck("error", detail);
+                      });
+                    break;
+                  }
+                  const detail =
+                    "OS requires native agent / biometric / PIN unlock (browser sandbox blocks silent lock/unlock).";
+                  appendLog("MOD", `[FROM ${fromLabel}] ${detail}`, msg.timestamp);
+                  sendAck("denied", detail);
                   break;
                 }
 
@@ -676,7 +874,8 @@ export function useJarvisSocket({
                 break;
               }
               case "listening": {
-                setIsListening(Boolean(msg.isListening));
+                // Mic armed/listening state is strictly device-local.
+                // Ignore legacy bridge broadcasts so peer state never flips our icon.
                 break;
               }
               case "log": {
@@ -747,9 +946,13 @@ export function useJarvisSocket({
         window.clearInterval(speechTimerRef.current);
         speechTimerRef.current = null;
       }
+      if (toastTimerRef.current) {
+        window.clearTimeout(toastTimerRef.current);
+        toastTimerRef.current = null;
+      }
       closeExistingSocket();
     };
-  }, [appendLog, getDeviceLabel, pulseSpeechEnvelope, pushTelemetrySample, sendRegister]);
+  }, [appendLog, buildClientState, getDeviceLabel, pulseSpeechEnvelope, pushTelemetrySample, sendRegister, showToast]);
 
   // Subtle deterministic telemetry simulation when Python WebSocket is disconnected
   useEffect(() => {
@@ -806,26 +1009,16 @@ export function useJarvisSocket({
         } else {
           appendLog("MOD", `MODE -> ${nextMode.toUpperCase()}`);
         }
+      } else {
+        sendWs({
+          type: "state_update",
+          device_id: deviceIdRef.current,
+          state: buildClientState(),
+        });
       }
     },
-    [appendLog, onModeSync, sendWs, settings.modes.Gaming.unload_vram]
+    [appendLog, buildClientState, onModeSync, sendWs, settings.modes.Gaming.unload_vram]
   );
-
-  const toggleMic = useCallback(() => {
-    const next = !isListening;
-    setIsListening(next);
-    if (!sendWs({ type: "toggle_mic", enabled: next })) {
-      appendLog(
-        "SYS",
-        next
-          ? "VOICE CAPTURE ARMED (STANDBY: CONNECT PYTHON BRIDGE FOR JARVIS_EARS)"
-          : "VOICE CAPTURE DISARMED"
-      );
-      if (next) {
-        pulseSpeechEnvelope(900);
-      }
-    }
-  }, [appendLog, isListening, pulseSpeechEnvelope, sendWs]);
 
   const updateSettings = useCallback(
     (nextSettings: JarvisSettings) => {
@@ -908,16 +1101,27 @@ export function useJarvisSocket({
       const text = rawText.trim();
       if (!text) return;
 
+      const parsed = parseTargetCommand(text, devicesRef.current);
       const cmdId = generateUuidV4();
-      const action = inferCommandAction(text);
-      const selectedTarget =
-        !targetDeviceRef.current || targetDeviceRef.current === "local"
-          ? deviceIdRef.current
-          : targetDeviceRef.current;
+      const action = parsed.wireAction;
 
-      const payload: Record<string, unknown> = { text };
-      if (action === "open_app") {
-        payload.app = extractAppTarget(text);
+      // Natural-language target phrases ALWAYS override the header toggle
+      let selectedTarget: string;
+      if (parsed.explicitlyTargeted && parsed.targetSelector) {
+        selectedTarget = parsed.targetSelector;
+      } else if (parsed.targetKind === "local") {
+        selectedTarget = deviceIdRef.current;
+      } else if (!targetDeviceRef.current || targetDeviceRef.current === "auto") {
+        selectedTarget = "auto";
+      } else if (targetDeviceRef.current === "local") {
+        selectedTarget = deviceIdRef.current;
+      } else {
+        selectedTarget = targetDeviceRef.current;
+      }
+
+      const payload: Record<string, unknown> = { text: parsed.command };
+      if (parsed.app) {
+        payload.app = parsed.app;
       }
 
       appendLog("CMD", text);
@@ -933,19 +1137,78 @@ export function useJarvisSocket({
           payload,
         })
       ) {
+        if (parsed.explicitlyTargeted && selectedTarget !== deviceIdRef.current) {
+          const targetLabel =
+            selectedTarget === "both"
+              ? "BOTH"
+              : selectedTarget === "mobile" || selectedTarget === "desktop"
+                ? selectedTarget.toUpperCase()
+                : getDeviceLabel(selectedTarget).toUpperCase();
+          showToast(`ROUTED → ${targetLabel}`, "ok");
+        }
         return;
       }
 
       pendingCommandsRef.current.delete(cmdId);
 
       // Clean offline/standby command processor so UI works immediately
-      const lower = text.toLowerCase();
+      const lower = parsed.command.toLowerCase();
       const addr = settings.address_as || "Boss";
+
+      if (parsed.intent === "open" && parsed.app) {
+        const res = browserAppLaunchAdapter.launch({
+          app: parsed.app,
+          role: roleRef.current,
+          platform: platformRef.current,
+          allowed: true,
+        });
+        if (res.toastText) {
+          showToast(
+            res.toastText,
+            res.status === "ok"
+              ? res.blocked
+                ? "warn"
+                : "ok"
+              : res.status === "denied"
+                ? "warn"
+                : "error"
+          );
+        }
+        appendLog(
+          res.status === "ok" ? "SYS" : "ERR",
+          res.detail,
+          undefined,
+          res.fallbackUrl
+            ? { actionUrl: res.fallbackUrl, actionLabel: res.fallbackLabel }
+            : undefined
+        );
+        return;
+      }
+
+      // Wake-word / conversational greetings (handled locally when bridge is offline)
+      const greetNorm = lower.replace(/[^a-z\s']/g, " ").replace(/\s+/g, " ").trim();
+      if (
+        greetNorm === "hi" ||
+        greetNorm === "hello" ||
+        greetNorm === "hey" ||
+        greetNorm === "yo" ||
+        greetNorm === "sup" ||
+        greetNorm === "jarvis" ||
+        greetNorm === "hey jarvis" ||
+        greetNorm === "hi jarvis" ||
+        greetNorm === "yo jarvis" ||
+        greetNorm === "what's up" ||
+        greetNorm === "are you there"
+      ) {
+        appendLog("JRV", `Online, ${addr}. Ready for commands.`);
+        pulseSpeechEnvelope(900);
+        return;
+      }
 
       if (lower === "help") {
         appendLog(
           "JRV",
-          "LOCAL COMMANDS: status | mode <normal|gaming|productivity|batla> | add task <title> | complete task <id> | unload vram"
+          "LOCAL COMMANDS: status | mode <normal|gaming|productivity|batla> | open <app> | add task <title> | complete task <id> | unload vram"
         );
         pulseSpeechEnvelope(1000);
         return;
@@ -970,7 +1233,7 @@ export function useJarvisSocket({
       }
 
       if (lower.startsWith("add task ")) {
-        const title = text.slice(9).trim();
+        const title = parsed.command.slice(9).trim();
         if (title) {
           addTask(title);
           appendLog("JRV", `Logged task "${title}", ${addr}.`);
@@ -1010,21 +1273,19 @@ export function useJarvisSocket({
         }
       }
 
-      appendLog(
-        "JRV",
-        `Bridge offline (${DEFAULT_WS_URL}). Start websocket_bridge.py to route "${text}" to ${settings.ollama_model}.`
-      );
+      appendLog("JRV", "LLM offline — built-in commands & peer Q&A active.");
       pulseSpeechEnvelope(1200);
     },
     [
       activeMode,
       addTask,
       appendLog,
+      getDeviceLabel,
       pulseSpeechEnvelope,
       sendWs,
       settings.address_as,
       settings.batla_quote,
-      settings.ollama_model,
+      showToast,
       switchMode,
       telemetry.cpuPercent,
       telemetry.ramTotalGb,
@@ -1035,6 +1296,102 @@ export function useJarvisSocket({
       unloadVram,
     ]
   );
+
+  const toggleMic = useCallback(() => {
+    const next = !isListening;
+    // Local mic state only. Never mirrored to or overwritten by peer devices.
+    setIsListening(next);
+
+    const stopActiveRecognition = () => {
+      const rec = speechRecRef.current;
+      speechRecRef.current = null;
+      if (!rec) return;
+      try {
+        if (typeof rec.abort === "function") {
+          rec.abort();
+        } else {
+          rec.stop();
+        }
+      } catch {
+        // Ignore stop errors
+      }
+    };
+
+    if (!next) {
+      stopActiveRecognition();
+      if (originRef.current !== "mobile") {
+        if (!sendWs({ type: "toggle_mic", enabled: false })) {
+          appendLog("SYS", "VOICE CAPTURE DISARMED");
+        }
+      }
+      return;
+    }
+
+    // Mobile captures voice locally in the browser; it never arms the host mic.
+    if (originRef.current === "mobile") {
+      if (typeof window === "undefined") {
+        setIsListening(false);
+        showToast("VOICE CAPTURE UNAVAILABLE", "error");
+        return;
+      }
+      const win = window as unknown as {
+        SpeechRecognition?: SpeechRecognitionCtor;
+        webkitSpeechRecognition?: SpeechRecognitionCtor;
+      };
+      const SpeechCtor = win.SpeechRecognition || win.webkitSpeechRecognition;
+      if (!SpeechCtor) {
+        setIsListening(false);
+        showToast("VOICE CAPTURE NOT SUPPORTED ON THIS BROWSER", "error");
+        return;
+      }
+      try {
+        const rec = new SpeechCtor();
+        rec.lang = "en-US";
+        rec.interimResults = false;
+        rec.maxAlternatives = 1;
+        rec.onresult = (event) => {
+          const transcript = event.results?.[0]?.[0]?.transcript?.trim();
+          if (transcript) {
+            sendCommand(transcript);
+          }
+        };
+        rec.onerror = (event) => {
+          const code = (event?.error || "").toLowerCase();
+          speechRecRef.current = null;
+          setIsListening(false);
+          if (code === "aborted") return;
+          const message =
+            code === "not-allowed" || code === "service-not-allowed"
+              ? "MIC PERMISSION DENIED"
+              : code === "no-speech"
+                ? "NO SPEECH DETECTED"
+                : code === "network"
+                  ? "SPEECH SERVICE OFFLINE"
+                  : code === "audio-capture"
+                    ? "NO MICROPHONE FOUND"
+                    : "VOICE CAPTURE FAILED";
+          showToast(message, "error");
+        };
+        rec.onend = () => {
+          speechRecRef.current = null;
+          setIsListening(false);
+        };
+        speechRecRef.current = rec;
+        rec.start();
+      } catch {
+        speechRecRef.current = null;
+        setIsListening(false);
+        showToast("VOICE CAPTURE FAILED TO START", "error");
+      }
+      return;
+    }
+
+    // Desktop host captures voice through the local bridge ears.
+    if (!sendWs({ type: "toggle_mic", enabled: true })) {
+      setIsListening(false);
+      showToast("VOICE CAPTURE UNAVAILABLE — BRIDGE OFFLINE", "error");
+    }
+  }, [appendLog, isListening, sendCommand, sendWs, showToast]);
 
   const requestDevices = useCallback(() => {
     sendWs({ type: "list_devices" });
@@ -1082,5 +1439,6 @@ export function useJarvisSocket({
     unloadVram,
     sendCommand,
     appendLog,
+    toast,
   };
 }

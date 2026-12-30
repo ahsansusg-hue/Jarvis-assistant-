@@ -20,14 +20,17 @@ class JarvisBrain:
             model or os.getenv("JARVIS_OLLAMA_MODEL") or ""
         ).strip()
         self.host = (
-            host or os.getenv("JARVIS_OLLAMA_HOST") or os.getenv("OLLAMA_HOST") or ""
+            host
+            or os.getenv("JARVIS_OLLAMA_HOST")
+            or os.getenv("OLLAMA_HOST")
+            or "http://127.0.0.1:11434"
         ).strip().rstrip("/")
         self.timeout = timeout
         self.is_active = self._check_connection()
 
     def _check_connection(self) -> bool:
         if not self.host:
-            print("[!] Ollama host not configured. Set JARVIS_OLLAMA_HOST.")
+            print("LLM offline — built-in commands & peer Q&A active.")
             return False
         try:
             req = urllib.request.Request(f"{self.host}/api/tags", method="GET")
@@ -53,7 +56,7 @@ class JarvisBrain:
             return "Say that again, Boss."
 
         if not self.host:
-            return "Local Ollama host is not configured. Set JARVIS_OLLAMA_HOST."
+            return "LLM offline — built-in commands & peer Q&A active."
 
         if not self.is_active and not self._check_connection():
             return "Local Ollama engine is offline, Boss. Check that the Ollama service is running."

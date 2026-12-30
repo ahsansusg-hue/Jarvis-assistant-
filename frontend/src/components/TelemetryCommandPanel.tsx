@@ -149,9 +149,7 @@ export const TelemetryCommandPanel: React.FC<TelemetryCommandPanelProps> = ({
       const prev = out[out.length - 1];
       if (prev && prev.message === entry.message) {
         const dtMs = Math.abs((entry.createdAtMs ?? 0) - (prev.createdAtMs ?? 0));
-        if (dtMs <= 1000) {
-          continue;
-        }
+        if (dtMs <= 1000) continue;
       }
       out.push(entry);
     }
@@ -422,9 +420,19 @@ export const TelemetryCommandPanel: React.FC<TelemetryCommandPanelProps> = ({
                 >
                   {entry.level}
                 </span>
-                <span className="min-w-0 flex-1 break-words text-[11px] text-[var(--hud-ink-secondary)]">
-                  {entry.message}
-                </span>
+                <div className="min-w-0 flex-1 break-words text-[11px] text-[var(--hud-ink-secondary)]">
+                  <span>{entry.message}</span>
+                  {entry.actionUrl && (
+                    <a
+                      href={entry.actionUrl}
+                      target="_blank"
+                      rel="noopener noreferrer"
+                      className="mt-1 inline-flex w-fit items-center border border-primary bg-panel px-2 py-0.5 text-[9px] font-medium uppercase tracking-[0.1em] text-primary"
+                    >
+                      {entry.actionLabel || "OPEN LINK"}
+                    </a>
+                  )}
+                </div>
               </div>
             ))}
             <div ref={logEndRef} />

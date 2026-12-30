@@ -3,6 +3,7 @@ import { DiagnosticsModal } from "@/components/DiagnosticsModal";
 import { FirstRunSetup } from "@/components/FirstRunSetup";
 import { MobileHud } from "@/components/MobileHud";
 import { TelemetryCommandPanel } from "@/components/TelemetryCommandPanel";
+import { ToastHost } from "@/components/ToastHost";
 import { TopNavBar } from "@/components/TopNavBar";
 import { CadCoreViewport } from "@/components/viewport/CadCoreViewport";
 import { ModeProvider, useModeColor } from "@/context/ModeContext";
@@ -57,6 +58,7 @@ const HudWorkspace: React.FC = () => {
     localDeviceId,
     requestDevices,
     pingDevice,
+    toast,
   } = useJarvisSocket({
     activeMode: mode,
     onModeSync: setMode,
@@ -125,22 +127,25 @@ const HudWorkspace: React.FC = () => {
 
   if (!isDesktop) {
     return (
-      <MobileHud
-        connectionState={connectionState}
-        telemetry={telemetry}
-        tasks={tasks}
-        logs={logs}
-        isListening={isListening}
-        devices={devices}
-        localDeviceId={localDeviceId}
-        targetDevice={targetDevice}
-        onTargetDeviceChange={setTargetDevice}
-        onModeChange={switchMode}
-        onToggleMic={toggleMic}
-        onSendCommand={sendCommand}
-        onToggleTask={toggleTaskStatus}
-        onAddTask={addTask}
-      />
+      <>
+        <MobileHud
+          connectionState={connectionState}
+          telemetry={telemetry}
+          tasks={tasks}
+          logs={logs}
+          isListening={isListening}
+          devices={devices}
+          localDeviceId={localDeviceId}
+          targetDevice={targetDevice}
+          onTargetDeviceChange={setTargetDevice}
+          onModeChange={switchMode}
+          onToggleMic={toggleMic}
+          onSendCommand={sendCommand}
+          onToggleTask={toggleTaskStatus}
+          onAddTask={addTask}
+        />
+        <ToastHost toast={toast} />
+      </>
     );
   }
 
@@ -234,6 +239,7 @@ const HudWorkspace: React.FC = () => {
         onSaveSettings={(next) => updateSettings(next as unknown as JarvisSettings)}
         onUnloadVram={unloadVram}
       />
+      <ToastHost toast={toast} />
     </div>
   );
 };

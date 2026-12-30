@@ -48,11 +48,143 @@ except Exception:
     JarvisSpeaker = None  # type: ignore[assignment,misc]
 
 VALID_ROLES = ("desktop", "mobile", "other")
-VALID_ACTIONS = ("open_app", "notify", "spoken_task", "cross_unlock")
+VALID_ACTIONS = (
+    "open_app",
+    "notify",
+    "spoken_task",
+    "cross_unlock",
+    "device_lock",
+    "device_unlock",
+)
 DEFAULT_PEER_ALLOW = ["open_app", "notify"]
 DEVICE_TTL_SECONDS = 45.0
 DEVICE_EVICT_SECONDS = 180.0
 ACK_TIMEOUT_SECONDS = 12.0
+
+_MOBILE_TARGET_PHRASES = (
+    "on my mobile client",
+    "on the mobile client",
+    "on mobile client",
+    "on my phone",
+    "on the phone",
+    "on phone",
+    "on my mobile",
+    "on the mobile",
+    "on mobile",
+    "on my android",
+    "on the android",
+    "on android",
+    "on my handset",
+    "on handset",
+)
+_DESKTOP_TARGET_PHRASES = (
+    "on my laptop",
+    "on the laptop",
+    "on laptop",
+    "on my pc",
+    "on the pc",
+    "on pc",
+    "on my desktop",
+    "on the desktop",
+    "on desktop",
+    "on my computer",
+    "on the computer",
+    "on computer",
+    "on my windows",
+    "on windows",
+    "on host",
+)
+_SELF_TARGET_PHRASES = (
+    "on this device",
+    "on this screen",
+    "on this phone",
+    "on this laptop",
+    "on this computer",
+    "on this pc",
+    "locally",
+    "here",
+)
+_BOTH_TARGET_PHRASES = ("on both devices", "on both peers", "on both")
+_APP_ALIAS_MAP = {
+    "yt": "youtube",
+    "you tube": "youtube",
+    "vs code": "vscode",
+    "visual studio code": "vscode",
+    "google chrome": "chrome",
+    "file explorer": "explorer",
+    "files": "explorer",
+    "command prompt": "cmd",
+    "power shell": "powershell",
+    "calc": "calculator",
+    "system settings": "settings",
+}
+
+
+def _strip_outer_punct(text: str) -> str:
+    return re.sub(r"^[,\s]+|[.,!?;:\s]+$", "", (text or "").strip()).strip()
+
+
+def _normalize_app_name(raw_app: str) -> str:
+    clean = _strip_outer_punct(raw_app).lower()
+    clean = re.sub(r"^(?:the\s+|app\s+)", "", clean).strip()
+    for phrase in (
+        *_BOTH_TARGET_PHRASES,
+        *_SELF_TARGET_PHRASES,
+        *_MOBILE_TARGET_PHRASES,
+        *_DESKTOP_TARGET_PHRASES,
+    ):
+        clean = re.sub(rf"\s+{re.escape(phrase)}$", "", clean, flags=re.IGNORECASE).strip()
+    return _APP_ALIAS_MAP.get(clean, clean)
+
+
+def _is_peer_state_question(lower: str) -> bool:
+    if re.match(r"^(?:open|launch|start|lock|unlock|cross[\s\-]?unlock|notify|alert|mode|add\s+task|complete\s+task)\s+", lower):
+        return False
+    markers = (
+        "connected",
+        "online",
+        "offline",
+        "battery",
+        "charging",
+        "cpu",
+        "ram",
+        "memory",
+        "mode is",
+        "which mode",
+        "what mode",
+        "is locked",
+        "is unlocked",
+        "active window",
+        "system status",
+        "status",
+        "peers",
+        "which devices",
+        "what devices",
+        "connected devices",
+        "list devices",
+        "running on",
+        "who is online",
+    )
+    return any(m in lower for m in markers)
+
+
+def _get_active_window_title() -> str:
+    if platform.system() != "Windows":
+        return ""
+    try:
+        import ctypes
+        user32 = ctypes.windll.user32
+        hwnd = user32.GetForegroundWindow()
+        if not hwnd:
+            return ""
+        length = user32.GetWindowTextLengthW(hwnd)
+        if length <= 0:
+            return ""
+        buf = ctypes.create_unicode_buffer(length + 1)
+        user32.GetWindowTextW(hwnd, buf, length + 1)
+        return buf.value.strip()[:80]
+    except Exception:
+        return ""
 
 
 def now_hms() -> str:
@@ -244,7 +376,37 @@ class JarvisBridgeRuntime:
             "last_heartbeat": now_hms(),
             "last_heartbeat_ts": time.monotonic(),
             "last_ping_ms": 0,
+            "mode": str(self.config.settings.get("active_mode", "Normal")),
+            "battery": None,
+            "charging": None,
+            "cpu": None,
+            "ram": None,
+            "active_window": _get_active_window_title(),
+            "status": "active",
+            "locked": False,
         }
+
+    def update_host_peer_state(self, snap: Optional[Dict[str, Any]] = None) -> Dict[str, Any]:
+        entry = self.registry.get(self.host_device_id)
+        if not entry:
+            return {}
+        data = snap if snap is not None else self.collect_telemetry()
+        entry["online"] = True
+        entry["last_heartbeat"] = now_hms()
+        entry["last_heartbeat_ts"] = time.monotonic()
+        entry["mode"] = str(self.config.settings.get("active_mode", "Normal"))
+        entry["cpu"] = data.get("cpuPercent")
+        entry["ram"] = data.get("ramPercent")
+        entry["battery"] = data.get("batteryPercent")
+        entry["charging"] = data.get("powerPlugged")
+        win_title = _get_active_window_title()
+        if win_title:
+            entry["active_window"] = win_title
+            # Windows LockApp / LogonUI indicates locked screen heuristic
+            if any(k in win_title.lower() for k in ("lock screen", "windows default lock screen")):
+                entry["locked"] = True
+        entry["status"] = "locked" if entry.get("locked") else "active"
+        return data
 
     def _persist_device_prefs(self, device_id: str, entry: Dict[str, Any]) -> None:
         devices = self.config.settings.setdefault("devices", {})
@@ -260,6 +422,26 @@ class JarvisBridgeRuntime:
         }
         self.config.save_settings()
 
+    def _apply_peer_state_fields(self, entry: Dict[str, Any], state: Optional[Dict[str, Any]]) -> None:
+        if not isinstance(state, dict):
+            return
+        if state.get("mode") is not None:
+            entry["mode"] = str(state["mode"])
+        if "battery" in state and (state["battery"] is None or isinstance(state["battery"], (int, float))):
+            entry["battery"] = round(float(state["battery"]), 0) if state["battery"] is not None else None
+        if "charging" in state and (state["charging"] is None or isinstance(state["charging"], bool)):
+            entry["charging"] = state["charging"]
+        if "cpu" in state and (state["cpu"] is None or isinstance(state["cpu"], (int, float))):
+            entry["cpu"] = round(float(state["cpu"]), 1) if state["cpu"] is not None else None
+        if "ram" in state and (state["ram"] is None or isinstance(state["ram"], (int, float))):
+            entry["ram"] = round(float(state["ram"]), 1) if state["ram"] is not None else None
+        if state.get("active_window") is not None:
+            entry["active_window"] = str(state["active_window"])[:80]
+        if state.get("status") is not None:
+            entry["status"] = str(state["status"])[:40]
+        if "locked" in state and (state["locked"] is None or isinstance(state["locked"], bool)):
+            entry["locked"] = state["locked"]
+
     def register_peer(
         self,
         websocket: WebSocket,
@@ -268,6 +450,7 @@ class JarvisBridgeRuntime:
         role: str = "other",
         platform_str: str = "",
         allow: Optional[Any] = None,
+        state: Optional[Dict[str, Any]] = None,
     ) -> Dict[str, Any]:
         clean_id = (device_id or "").strip() or str(uuid.uuid4())
         norm_role = _normalize_role(role)
@@ -328,11 +511,25 @@ class JarvisBridgeRuntime:
             "last_heartbeat": now_hms(),
             "last_heartbeat_ts": time.monotonic(),
             "last_ping_ms": existing.get("last_ping_ms"),
+            "mode": existing.get("mode", "Normal"),
+            "battery": existing.get("battery"),
+            "charging": existing.get("charging"),
+            "cpu": existing.get("cpu"),
+            "ram": existing.get("ram"),
+            "active_window": existing.get("active_window", ""),
+            "status": existing.get("status", "active"),
+            "locked": existing.get("locked", False),
         }
+        self._apply_peer_state_fields(entry, state)
         self.registry[clean_id] = entry
         return entry
 
-    def touch_peer_heartbeat(self, websocket: WebSocket, device_id: str = "") -> Optional[str]:
+    def touch_peer_heartbeat(
+        self,
+        websocket: WebSocket,
+        device_id: str = "",
+        state: Optional[Dict[str, Any]] = None,
+    ) -> Optional[str]:
         resolved = self.socket_device_ids.get(websocket) or (device_id or "").strip()
         if not resolved or resolved not in self.registry:
             return None
@@ -348,6 +545,7 @@ class JarvisBridgeRuntime:
         entry["last_heartbeat_ts"] = time.monotonic()
         if client_ip:
             entry["lan_address"] = client_ip
+        self._apply_peer_state_fields(entry, state)
         return resolved
 
     def unregister_socket(self, websocket: WebSocket) -> Optional[str]:
@@ -459,6 +657,14 @@ class JarvisBridgeRuntime:
                 "is_host": bool(entry.get("is_host", False)),
                 "last_heartbeat": entry["last_heartbeat"],
                 "last_ping_ms": entry.get("last_ping_ms"),
+                "mode": entry.get("mode", "Normal"),
+                "battery": entry.get("battery"),
+                "charging": entry.get("charging"),
+                "cpu": entry.get("cpu"),
+                "ram": entry.get("ram"),
+                "active_window": entry.get("active_window", ""),
+                "status": entry.get("status", "active" if entry.get("online") else "offline"),
+                "locked": entry.get("locked", False),
             }
             for entry in entries
         ]
@@ -490,12 +696,16 @@ class JarvisBridgeRuntime:
         # 3. Role alias match (prefer online peers, then host)
         role_map = {
             "desktop": "desktop",
+            "desktop client": "desktop",
             "pc": "desktop",
             "laptop": "desktop",
             "computer": "desktop",
+            "windows": "desktop",
             "host": "desktop",
             "mobile": "mobile",
+            "mobile client": "mobile",
             "phone": "mobile",
+            "android": "mobile",
             "handset": "mobile",
             "tablet": "mobile",
             "other": "other",
@@ -602,13 +812,15 @@ class JarvisBridgeRuntime:
         }
 
     def get_init_payload(self) -> Dict[str, Any]:
+        snap = self.collect_telemetry()
+        self.update_host_peer_state(snap)
         return {
             "type": "init_state",
             "activeMode": self.config.settings.get("active_mode", "Normal"),
             "settings": self.config.settings,
             "tasks": self.task_engine.list_tasks(),
             "devices": self.get_devices_payload(),
-            "telemetry": self.collect_telemetry(),
+            "telemetry": snap,
         }
 
     async def broadcast(self, message: Dict[str, Any]) -> None:
@@ -640,15 +852,23 @@ class JarvisBridgeRuntime:
                 self.send_to_client(websocket, message), self.loop
             )
 
-    def emit_log(self, level: str, message: str) -> None:
-        self.broadcast_threadsafe(
-            {
-                "type": "log",
-                "level": level,
-                "message": message,
-                "timestamp": now_hms(),
-            }
-        )
+    def emit_log(
+        self,
+        level: str,
+        message: str,
+        target_ws: Optional[WebSocket] = None,
+    ) -> None:
+        payload = {
+            "type": "log",
+            "level": level,
+            "message": message,
+            "timestamp": now_hms(),
+        }
+        # Conversation logs stay local to the requesting device.
+        if target_ws is not None:
+            self.send_to_client_threadsafe(target_ws, payload)
+        elif level not in ("CMD", "JRV"):
+            self.broadcast_threadsafe(payload)
 
     def emit_ack(
         self,
@@ -732,77 +952,415 @@ class JarvisBridgeRuntime:
 
     @staticmethod
     def _classify_action(lower: str, explicit_action: Optional[str] = None) -> str:
-        if explicit_action and explicit_action.strip().lower() in VALID_ACTIONS:
-            return explicit_action.strip().lower()
-        if any(p in lower for p in ("cross unlock", "cross-unlock", "unlock ", "lock ")):
-            if any(k in lower for k in ("unlock", "lock screen", "lock pc", "lock desktop", "lock phone", "lock mobile")):
-                return "cross_unlock"
+        norm_explicit = (explicit_action or "").strip().lower()
+        if norm_explicit in ("device_lock", "device_unlock", "cross_unlock", "notify", "open_app"):
+            return norm_explicit
+        if re.match(r"^(?:cross[\s\-]?)?unlock(?:\s|$)", lower):
+            return "device_unlock"
+        if re.match(r"^lock(?:\s|$)", lower):
+            return "device_lock"
         if lower.startswith(("notify ", "alert ", "ping ")):
             return "notify"
-        if lower.startswith(("open ", "launch ")):
+        if lower.startswith(("open ", "launch ", "start ")):
             return "open_app"
         return "spoken_task"
 
-    def _parse_target_from_text(
+    def _resolve_both_targets(self, origin_device_id: str) -> List[str]:
+        """Return unique online targets representing both roles (preferring host for desktop)."""
+        selected: List[str] = []
+        for desired_role in ("desktop", "mobile"):
+            cid = self._find_peer_by_selector(desired_role)
+            if cid and cid not in selected:
+                selected.append(cid)
+        if not selected:
+            for dev_id, entry in self.registry.items():
+                if entry.get("online") and dev_id not in selected:
+                    selected.append(dev_id)
+        if not selected:
+            selected.append(origin_device_id)
+        return selected
+
+    def _parse_targets_from_text(
         self,
-        clean: str,
+        raw_text: str,
         origin_device_id: str,
         explicit_target: Optional[str] = None,
-    ) -> tuple[str, str, bool]:
-        """Returns (target_device_id, stripped_command, is_explicitly_targeted)."""
-        text = clean.strip()
-
-        # 1. Explicit target selector from wire envelope (device_id, alias/name, or role)
-        if explicit_target and explicit_target.strip().lower() not in ("", "auto", "local"):
-            resolved = self._find_peer_by_selector(explicit_target)
-            if resolved:
-                return resolved, text, resolved != origin_device_id
-            # Return unresolved explicit selector so caller produces clear error ACK
-            return explicit_target.strip(), text, True
-
-        # 2. Natural-language "on <alias|role|id>, <cmd>" or "<cmd> on <alias|role|id>"
-        m_prefix = re.match(
-            r"^on\s+(?:the\s+|my\s+)?([a-z0-9._\-\s]{1,40}?)[,:]\s+(.+)$",
-            text,
+    ) -> tuple[List[str], str, bool, Optional[str]]:
+        """
+        Shared natural-language target parser.
+        NL target phrases in text ALWAYS override target_selector/default TARGET: LOCAL.
+        Returns (target_device_ids, cleaned_command, is_explicitly_targeted, normalized_app).
+        """
+        cleaned = _strip_outer_punct(raw_text)
+        cleaned = re.sub(
+            r"^(?:(?:hey|ok|okay|yo)\s+jarvis|jarvis)[,\s]+",
+            "",
+            cleaned,
             flags=re.IGNORECASE,
         )
-        if m_prefix:
-            resolved = self._find_peer_by_selector(m_prefix.group(1))
-            if resolved:
-                return resolved, m_prefix.group(2).strip(), resolved != origin_device_id
-
-        m_suffix = re.match(
-            r"^(.+?)\s+on\s+(?:the\s+|my\s+)?([a-z0-9._\-]{2,40})$",
-            text,
+        cleaned = re.sub(
+            r"^(?:please|can you|could you|would you)\s+",
+            "",
+            cleaned,
             flags=re.IGNORECASE,
         )
-        if m_suffix:
-            resolved = self._find_peer_by_selector(m_suffix.group(2))
-            if resolved:
-                return resolved, m_suffix.group(1).strip(), resolved != origin_device_id
+        cleaned = _strip_outer_punct(cleaned)
+        lower_init = cleaned.lower()
+        is_question = _is_peer_state_question(lower_init)
 
-        # 3. Cross-unlock targeting by role if stated (e.g. "unlock mobile", "unlock desktop")
-        m_unlock = re.match(
-            r"^(?:cross[\s\-]?)?(?:un)?lock\s+(?:the\s+|my\s+)?([a-z0-9._\-]+)$",
-            text,
-            flags=re.IGNORECASE,
-        )
-        if m_unlock:
-            resolved = self._find_peer_by_selector(m_unlock.group(1))
-            if resolved:
-                return resolved, text, True
+        matched_targets: Optional[List[str]] = None
+        is_explicit = False
 
-        # Default strictly to LOCAL origin device
-        return origin_device_id, text, False
+        if not is_question:
+            # 1. Dynamic registered peer names (supports multi-word labels like "Mobile Client")
+            peer_phrases: List[tuple[str, str]] = []
+            for dev_id, entry in self.registry.items():
+                name = str(entry.get("name") or "").strip()
+                if len(name) >= 2:
+                    for prep in ("on my ", "on the ", "on "):
+                        peer_phrases.append((f"{prep}{name}", dev_id))
+            peer_phrases.sort(key=lambda item: len(item[0]), reverse=True)
 
-    def _is_action_allowed(self, target_device_id: str, action: str) -> bool:
+            for phrase, dev_id in peer_phrases:
+                ms = re.match(
+                    rf"^(.+?)\s+{re.escape(phrase)}$",
+                    cleaned,
+                    flags=re.IGNORECASE,
+                )
+                if ms and ms.group(1).strip():
+                    cleaned = _strip_outer_punct(ms.group(1))
+                    matched_targets = [dev_id]
+                    is_explicit = dev_id != origin_device_id
+                    break
+                mp = re.match(
+                    rf"^{re.escape(phrase)}[,:\s]+(.+)$",
+                    cleaned,
+                    flags=re.IGNORECASE,
+                )
+                if mp and mp.group(1).strip():
+                    cleaned = _strip_outer_punct(mp.group(1))
+                    matched_targets = [dev_id]
+                    is_explicit = dev_id != origin_device_id
+                    break
+
+        if matched_targets is None and not is_question:
+            # 2. Both / self / mobile / desktop aliases (longest phrase first)
+            alias_groups = (
+                ("both", _BOTH_TARGET_PHRASES),
+                ("local", _SELF_TARGET_PHRASES),
+                ("mobile", _MOBILE_TARGET_PHRASES),
+                ("desktop", _DESKTOP_TARGET_PHRASES),
+            )
+            for kind, phrases in alias_groups:
+                hit = None
+                for phrase in sorted(phrases, key=len, reverse=True):
+                    ms = re.match(
+                        rf"^(.+?)\s+{re.escape(phrase)}$",
+                        cleaned,
+                        flags=re.IGNORECASE,
+                    )
+                    if ms and ms.group(1).strip():
+                        hit = (phrase, ms.group(1))
+                        break
+                    mp = re.match(
+                        rf"^{re.escape(phrase)}[,:\s]+(.+)$",
+                        cleaned,
+                        flags=re.IGNORECASE,
+                    )
+                    if mp and mp.group(1).strip():
+                        hit = (phrase, mp.group(1))
+                        break
+                if hit:
+                    cleaned = _strip_outer_punct(hit[1])
+                    if kind == "both":
+                        matched_targets = self._resolve_both_targets(origin_device_id)
+                        is_explicit = True
+                    elif kind == "local":
+                        matched_targets = [origin_device_id]
+                        is_explicit = False
+                    else:
+                        resolved = self._find_peer_by_selector(kind)
+                        if resolved:
+                            matched_targets = [resolved]
+                            is_explicit = resolved != origin_device_id
+                        else:
+                            matched_targets = [kind]
+                            is_explicit = True
+                    break
+
+        if matched_targets is None:
+            # 3. Direct lock/unlock noun targeting: "lock my laptop", "unlock phone", "lock both devices"
+            m_lock = re.match(
+                r"^(?:cross[\s\-]?)?(un)?lock\s+(?:the\s+|my\s+)?(.+)$",
+                cleaned,
+                flags=re.IGNORECASE,
+            )
+            if m_lock:
+                noun = _strip_outer_punct(m_lock.group(2)).lower()
+                if noun in ("both", "both devices", "both peers"):
+                    matched_targets = self._resolve_both_targets(origin_device_id)
+                    cleaned = "unlock" if m_lock.group(1) else "lock"
+                    is_explicit = True
+                elif noun in ("this device", "this phone", "this laptop", "this pc", "here", "me", "screen"):
+                    matched_targets = [origin_device_id]
+                    cleaned = "unlock" if m_lock.group(1) else "lock"
+                    is_explicit = False
+                else:
+                    resolved = self._find_peer_by_selector(noun)
+                    if resolved:
+                        matched_targets = [resolved]
+                        cleaned = "unlock" if m_lock.group(1) else "lock"
+                        is_explicit = resolved != origin_device_id
+
+        # 4. If no NL target phrase was present, honor explicit envelope selector
+        if matched_targets is None:
+            sel = (explicit_target or "").strip()
+            sel_lower = sel.lower()
+            if sel_lower == "both":
+                matched_targets = self._resolve_both_targets(origin_device_id)
+                is_explicit = True
+            elif sel_lower in ("", "auto", "local") or is_question:
+                matched_targets = [origin_device_id]
+                is_explicit = False
+            else:
+                resolved = self._find_peer_by_selector(sel)
+                if resolved:
+                    matched_targets = [resolved]
+                    is_explicit = resolved != origin_device_id
+                else:
+                    matched_targets = [sel]
+                    is_explicit = True
+
+        # Normalize "open/launch/start <app>" after target stripping
+        normalized_app: Optional[str] = None
+        m_open = re.match(r"^(?:open|launch|start)\s+(.+)$", cleaned, flags=re.IGNORECASE)
+        if m_open and m_open.group(1).strip():
+            normalized_app = _normalize_app_name(m_open.group(1))
+            if normalized_app:
+                cleaned = f"open {normalized_app}"
+
+        return matched_targets, cleaned, is_explicit, normalized_app
+
+    def _is_action_allowed(
+        self,
+        target_device_id: str,
+        action: str,
+        origin_device_id: Optional[str] = None,
+    ) -> bool:
         entry = self.registry.get(target_device_id)
         if not entry:
             return False
+        # Self lock/unlock request is always permitted (OS still enforces auth policy)
+        if origin_device_id and target_device_id == origin_device_id and action in ("device_lock", "device_unlock"):
+            return True
         allow = entry.get("allow")
         if not isinstance(allow, list):
             return False
+        if action in ("device_lock", "device_unlock"):
+            return action in allow or "cross_unlock" in allow
         return action in allow
+
+    def _answer_peer_state_query(self, lower: str, origin_id: str) -> Optional[str]:
+        """Answer live peer-state questions directly from the WebSocket registry without Ollama."""
+        if not _is_peer_state_question(lower):
+            return None
+
+        # Ensure host telemetry is fresh before answering
+        self.update_host_peer_state()
+        peers = self.get_devices_payload()
+
+        def _fmt_peer_summary(p: Dict[str, Any]) -> str:
+            state_lbl = "online" if p.get("online") else "offline"
+            bits = [f"{p['name']} ({p['role']}, {state_lbl})"]
+            if p.get("mode"):
+                bits.append(f"mode: {p['mode']}")
+            if p.get("cpu") is not None:
+                bits.append(f"CPU {p['cpu']:.0f}%")
+            if p.get("ram") is not None:
+                bits.append(f"RAM {p['ram']:.0f}%")
+            if p.get("battery") is not None:
+                chg = " charging" if p.get("charging") else ""
+                bits.append(f"battery {p['battery']:.0f}%{chg}")
+            if p.get("locked") is True:
+                bits.append("locked")
+            elif p.get("active_window"):
+                bits.append(f"window: {p['active_window']}")
+            return ", ".join(bits)
+
+        # List all connected / registered peers
+        if any(k in lower for k in ("what devices", "which devices", "connected devices", "list devices", "list peers", "who is online", "show peers")):
+            if not peers:
+                return "No devices are currently registered."
+            return " | ".join(_fmt_peer_summary(p) for p in peers)
+
+        # Determine if user asked about desktop or mobile peer
+        ask_mobile = any(k in lower for k in ("phone", "mobile", "android", "handset"))
+        ask_desktop = any(k in lower for k in ("laptop", "desktop", "pc", "computer", "windows", "host"))
+
+        target_peer: Optional[Dict[str, Any]] = None
+        if ask_mobile:
+            pid = self._find_peer_by_selector("mobile")
+            target_peer = next((p for p in peers if p["device_id"] == pid), None)
+            if not target_peer:
+                return "No mobile peer is currently registered."
+        elif ask_desktop:
+            pid = self._find_peer_by_selector("desktop")
+            target_peer = next((p for p in peers if p["device_id"] == pid), None)
+            if not target_peer:
+                return "No desktop peer is currently registered."
+
+        if target_peer:
+            if any(k in lower for k in ("connected", "online", "offline")):
+                status_word = "online and connected" if target_peer.get("online") else "offline"
+                return f"{target_peer['name']} is {status_word} (last heartbeat {target_peer.get('last_heartbeat') or 'unknown'})."
+            if "cpu" in lower:
+                cpu = target_peer.get("cpu")
+                return (
+                    f"{target_peer['name']} CPU is at {cpu:.0f}%."
+                    if cpu is not None
+                    else f"{target_peer['name']} does not report CPU telemetry."
+                )
+            if "ram" in lower or "memory" in lower:
+                ram = target_peer.get("ram")
+                return (
+                    f"{target_peer['name']} RAM is at {ram:.0f}%."
+                    if ram is not None
+                    else f"{target_peer['name']} does not report RAM telemetry."
+                )
+            if "battery" in lower or "charging" in lower:
+                bat = target_peer.get("battery")
+                if bat is None:
+                    return f"{target_peer['name']} does not report battery level."
+                chg = " (charging)" if target_peer.get("charging") else " (on battery)"
+                return f"{target_peer['name']} battery is at {bat:.0f}%{chg}."
+            if "mode" in lower:
+                return f"{target_peer['name']} is in {target_peer.get('mode') or 'Normal'} mode."
+            if "locked" in lower or "unlocked" in lower:
+                lck = target_peer.get("locked")
+                if lck is True:
+                    return f"{target_peer['name']} reports locked."
+                if lck is False:
+                    return f"{target_peer['name']} reports unlocked/active."
+                return f"{target_peer['name']} lock state is unavailable."
+            if "active window" in lower or "running on" in lower:
+                win = target_peer.get("active_window")
+                return (
+                    f"Active window on {target_peer['name']}: {win}."
+                    if win
+                    else f"{target_peer['name']} status is {target_peer.get('status') or 'active'}."
+                )
+            return _fmt_peer_summary(target_peer)
+
+        if lower in ("status", "system status", "status report", "check system"):
+            return str(self.system.get_system_status())
+
+        return None
+
+    def _dispatch_to_single_target(
+        self,
+        cmd_id: str,
+        origin_id: str,
+        target_id: str,
+        clean_text: str,
+        lower: str,
+        resolved_action: str,
+        is_explicit: bool,
+        matched_key: Optional[str],
+        keyword_apps: Dict[str, Any],
+        normalized_app: Optional[str],
+        payload: Dict[str, Any],
+        source_ws: Optional[WebSocket],
+    ) -> Dict[str, Any]:
+        if target_id not in self.registry:
+            detail = f"Target peer '{target_id}' is not registered."
+            self.emit_log("ERR", detail, target_ws=source_ws)
+            return self.emit_ack(cmd_id, target_id, "error", detail, source_ws)
+
+        is_cross_device = target_id != origin_id
+        target_entry = self.registry[target_id]
+
+        if is_cross_device and is_explicit and target_entry.get("routing") != "TARGETED":
+            detail = f"Denied: '{target_entry['name']}' routing is LOCAL (enable TARGETED in Devices tab)."
+            self.emit_log("SYS", detail, target_ws=source_ws)
+            return self.emit_ack(cmd_id, target_id, "denied", detail, source_ws)
+
+        if not self._is_action_allowed(target_id, resolved_action, origin_device_id=origin_id):
+            detail = f"Denied: action '{resolved_action}' disabled in '{target_entry['name']}' allowlist."
+            self.emit_log("SYS", detail, target_ws=source_ws)
+            return self.emit_ack(cmd_id, target_id, "denied", detail, source_ws)
+
+        # Forward to non-host WebSocket peer
+        if not target_entry.get("is_host", False) and (is_cross_device or source_ws is not None):
+            peer_ws = self.device_sockets.get(target_id)
+            if peer_ws is not None and (
+                is_cross_device
+                or resolved_action in ("open_app", "notify", "cross_unlock", "device_lock", "device_unlock")
+            ):
+                # Desktop browser running local open_app with no host target delegates to Python host bridge
+                if (
+                    not is_cross_device
+                    and target_entry.get("role") == "desktop"
+                    and resolved_action == "open_app"
+                ):
+                    pass
+                # Desktop browser asking to lock/unlock itself delegates to Python host bridge
+                elif (
+                    not is_cross_device
+                    and target_entry.get("role") == "desktop"
+                    and resolved_action in ("device_lock", "device_unlock")
+                ):
+                    pass
+                else:
+                    msg_type = (
+                        resolved_action
+                        if resolved_action in ("device_lock", "device_unlock")
+                        else "command"
+                    )
+                    outbound_payload = {
+                        **payload,
+                        "text": clean_text,
+                        "app": normalized_app or str(payload.get("app") or "").strip(),
+                    }
+                    self._pending_acks[cmd_id] = (
+                        source_ws,
+                        target_id,
+                        resolved_action,
+                        time.monotonic(),
+                    )
+                    self.send_to_client_threadsafe(
+                        peer_ws,
+                        {
+                            "type": msg_type,
+                            "id": cmd_id,
+                            "from": origin_id,
+                            "target": target_id,
+                            "action": resolved_action,
+                            "payload": outbound_payload,
+                        },
+                    )
+                    return {
+                        "type": "pending",
+                        "id": cmd_id,
+                        "device_id": target_id,
+                        "status": "pending",
+                        "detail": f"Dispatched '{clean_text}' to '{target_entry['name']}'; awaiting ACK.",
+                    }
+            elif is_cross_device:
+                detail = f"Target peer '{target_entry['name']}' is offline."
+                self.emit_log("ERR", detail, target_ws=source_ws)
+                return self.emit_ack(cmd_id, target_id, "error", detail, source_ws)
+
+        # Execute on local bridge host
+        status, detail = self._execute_local_host_action(
+            clean_text,
+            lower,
+            resolved_action,
+            matched_key,
+            keyword_apps,
+            origin_id,
+            source_ws,
+        )
+        return self.emit_ack(cmd_id, self.host_device_id, status, detail, source_ws)
 
     def execute_command_envelope(
         self,
@@ -820,7 +1378,7 @@ class JarvisBridgeRuntime:
         if not raw_text and payload.get("message"):
             raw_text = str(payload.get("message")).strip()
 
-        if not raw_text:
+        if not raw_text and action not in ("device_lock", "device_unlock"):
             return self.emit_ack(
                 cmd_id,
                 from_device_id or self.host_device_id,
@@ -829,20 +1387,25 @@ class JarvisBridgeRuntime:
                 source_ws,
             )
 
+        if not raw_text:
+            raw_text = "lock" if action == "device_lock" else "unlock"
+
         origin_id = (
             from_device_id
             if from_device_id in self.registry
             else self.host_device_id
         )
-        target_id, clean_text, is_explicit = self._parse_target_from_text(
+        target_ids, clean_text, is_explicit, normalized_app = self._parse_targets_from_text(
             raw_text, origin_id, target_selector
         )
         lower = clean_text.lower()
 
-        if target_id not in self.registry:
-            detail = f"Target peer '{target_id}' is not registered."
-            self.emit_log("ERR", detail)
-            return self.emit_ack(cmd_id, target_id, "error", detail, source_ws)
+        # Peer-state Q&A always answers immediately from live registry before routing/Ollama
+        qa_reply = self._answer_peer_state_query(lower, origin_id)
+        if qa_reply is not None:
+            self.emit_log("JRV", qa_reply, target_ws=source_ws)
+            self.respond_for_origin(qa_reply, origin_id, source_ws)
+            return self.emit_ack(cmd_id, self.host_device_id, "ok", qa_reply, source_ws)
 
         keyword_apps = self.config.settings.get("keyword_apps") or {}
         matched_key = next(
@@ -855,81 +1418,59 @@ class JarvisBridgeRuntime:
             ),
             None,
         )
-        resolved_action = "open_app" if matched_key else self._classify_action(lower, action)
+        resolved_action = (
+            "open_app"
+            if matched_key
+            else self._classify_action(lower, None if is_explicit else action)
+        )
+        if normalized_app and not matched_key:
+            resolved_action = "open_app"
 
-        # Enforce LOCAL vs TARGETED when crossing devices
-        is_cross_device = target_id != origin_id
-        target_entry = self.registry[target_id]
-        if is_cross_device and is_explicit and target_entry.get("routing") != "TARGETED":
-            detail = f"Denied: '{target_entry['name']}' routing is LOCAL (enable TARGETED in Devices tab)."
-            self.emit_log("SYS", detail)
-            return self.emit_ack(cmd_id, target_id, "denied", detail, source_ws)
+        # Fan-out for "on both" / "on both devices"
+        if len(target_ids) > 1:
+            results = []
+            for idx, tid in enumerate(target_ids):
+                sub_id = cmd_id if idx == 0 else f"{cmd_id}-{idx + 1}"
+                res = self._dispatch_to_single_target(
+                    sub_id,
+                    origin_id,
+                    tid,
+                    clean_text,
+                    lower,
+                    resolved_action,
+                    True,
+                    matched_key,
+                    keyword_apps,
+                    normalized_app,
+                    payload,
+                    source_ws,
+                )
+                results.append(res)
+            summary = f"Broadcast '{clean_text}' to {len(target_ids)} targets."
+            return {
+                "type": "ack",
+                "id": cmd_id,
+                "device_id": self.host_device_id,
+                "status": "ok",
+                "detail": summary,
+                "results": results,
+            }
 
-        # Validate target device allowlist BEFORE forwarding or executing
-        if not self._is_action_allowed(target_id, resolved_action):
-            detail = f"Denied: action '{resolved_action}' disabled in '{target_entry['name']}' allowlist."
-            self.emit_log("SYS", detail)
-            return self.emit_ack(cmd_id, target_id, "denied", detail, source_ws)
-
-        # Forward to remote WebSocket peer when not targeting the bridge host itself
-        if not target_entry.get("is_host", False) and (is_cross_device or source_ws is not None):
-            peer_ws = self.device_sockets.get(target_id)
-            # Only forward remote WS execution if the target has a distinct live WS peer
-            if peer_ws is not None and (is_cross_device or resolved_action in ("open_app", "notify", "cross_unlock")):
-                # If origin is a desktop browser asking to open an app with no host target, run on host bridge
-                if (
-                    not is_cross_device
-                    and target_entry.get("role") == "desktop"
-                    and resolved_action == "open_app"
-                ):
-                    pass
-                else:
-                    outbound_payload = {
-                        **payload,
-                        "text": clean_text,
-                        "app": raw_app
-                        or (clean_text.split(" ", 1)[1].strip() if lower.startswith(("open ", "launch ")) and " " in clean_text else ""),
-                    }
-                    self._pending_acks[cmd_id] = (
-                        source_ws,
-                        target_id,
-                        resolved_action,
-                        time.monotonic(),
-                    )
-                    self.send_to_client_threadsafe(
-                        peer_ws,
-                        {
-                            "type": "command",
-                            "id": cmd_id,
-                            "from": origin_id,
-                            "target": target_id,
-                            "action": resolved_action,
-                            "payload": outbound_payload,
-                        },
-                    )
-                    return {
-                        "type": "pending",
-                        "id": cmd_id,
-                        "device_id": target_id,
-                        "status": "pending",
-                        "detail": "Dispatched to peer; awaiting ACK.",
-                    }
-            elif is_cross_device:
-                detail = f"Target peer '{target_entry['name']}' is offline."
-                self.emit_log("ERR", detail)
-                return self.emit_ack(cmd_id, target_id, "error", detail, source_ws)
-
-        # Local execution on the bridge host
-        status, detail = self._execute_local_host_action(
+        single_target = target_ids[0]
+        return self._dispatch_to_single_target(
+            cmd_id,
+            origin_id,
+            single_target,
             clean_text,
             lower,
             resolved_action,
+            is_explicit,
             matched_key,
             keyword_apps,
-            origin_id,
+            normalized_app,
+            payload,
             source_ws,
         )
-        return self.emit_ack(cmd_id, self.host_device_id, status, detail, source_ws)
 
     def _execute_local_host_action(
         self,
@@ -942,25 +1483,51 @@ class JarvisBridgeRuntime:
         source_ws: Optional[WebSocket],
     ) -> tuple[str, str]:
         # OS-native lock/unlock flow (never stores raw PINs or passwords)
-        if action == "cross_unlock":
-            if lower.startswith("lock") and platform.system() == "Windows":
+        if action in ("device_lock", "cross_unlock") and lower.startswith("lock"):
+            if platform.system() == "Windows":
                 try:
                     import ctypes
                     ok = bool(ctypes.windll.user32.LockWorkStation())
-                    detail = "OS workstation lock invoked." if ok else "OS lock request declined."
-                    status = "ok" if ok else "error"
+                    if ok:
+                        host_entry = self.registry.get(self.host_device_id)
+                        if host_entry:
+                            host_entry["locked"] = True
+                            host_entry["status"] = "locked"
+                        self.broadcast_threadsafe(
+                            {
+                                "type": "devices_updated",
+                                "devices": self.get_devices_payload(),
+                                "timestamp": now_hms(),
+                            }
+                        )
+                        status, detail = "ok", "Windows workstation locked via LockWorkStation()."
+                    else:
+                        status, detail = "error", "OS lock request declined."
                 except Exception as exc:
                     status, detail = "error", f"OS lock error: {exc}"
             else:
                 status = "denied"
-                detail = "Cross-unlock requires OS-native auth or explicit local approval; no raw PINs/passwords stored."
-            self.emit_log("SYS", detail)
+                detail = "OS requires native agent for lock on this platform."
+            self.emit_log("SYS", detail, target_ws=source_ws)
+            self.respond_for_origin(detail, origin_id, source_ws)
+            return status, detail
+
+        if action in ("device_unlock", "cross_unlock"):
+            # Optional native agent hook (Tauri / OS service) if configured
+            native_hook = (os.getenv("JARVIS_NATIVE_UNLOCK_WEBHOOK") or "").strip()
+            if native_hook:
+                status = "denied"
+                detail = "Native unlock hook configured but requires explicit local biometric/PIN approval; no raw credentials stored."
+            else:
+                status = "denied"
+                detail = "OS requires native agent / biometric / PIN unlock (Windows blocks silent remote unlock)."
+            self.emit_log("SYS", detail, target_ws=source_ws)
             self.respond_for_origin(detail, origin_id, source_ws)
             return status, detail
 
         if action == "notify":
             msg = clean.split(" ", 1)[1].strip() if lower.startswith(("notify ", "alert ")) and " " in clean else clean
-            self.emit_log("JRV", msg)
+            self.emit_log("JRV", msg, target_ws=source_ws)
             self.respond_for_origin(msg, origin_id, source_ws)
             return "ok", msg
 
@@ -976,7 +1543,7 @@ class JarvisBridgeRuntime:
             summary = f"[{matched_key}] " + " | ".join(
                 launched + [f"already running: {s}" for s in skipped]
             )
-            self.emit_log("JRV", summary.strip())
+            self.emit_log("JRV", summary.strip(), target_ws=source_ws)
             self.respond_for_origin(f"Launching {matched_key}.", origin_id, source_ws)
             return "ok", summary.strip()
 
@@ -995,21 +1562,21 @@ class JarvisBridgeRuntime:
                     }
                 )
             else:
-                self.emit_log("MOD", res)
+                self.emit_log("MOD", res, target_ws=source_ws)
             self.respond_for_origin(res, origin_id, source_ws)
             return "ok", res
 
         # Fast-path: VRAM unload
         if any(p in lower for p in ("unload model", "free vram", "unload vram", "clear vram")):
             res = self.brain.unload_model()
-            self.emit_log("JRV", res)
+            self.emit_log("JRV", res, target_ws=source_ws)
             self.respond_for_origin(res, origin_id, source_ws)
             return "ok", res
 
         # Fast-path: System diagnostics
         if any(p in lower for p in ("system status", "status report", "check system")):
             res = str(self.system.get_system_status())
-            self.emit_log("JRV", res)
+            self.emit_log("JRV", res, target_ws=source_ws)
             self.respond_for_origin(res, origin_id, source_ws)
             return "ok", res
 
@@ -1031,7 +1598,7 @@ class JarvisBridgeRuntime:
                     "timestamp": now_hms(),
                 }
             )
-            self.emit_log("JRV", res)
+            self.emit_log("JRV", res, target_ws=source_ws)
             self.respond_for_origin(res, origin_id, source_ws)
             return "ok", res
 
@@ -1053,15 +1620,15 @@ class JarvisBridgeRuntime:
                     "timestamp": now_hms(),
                 }
             )
-            self.emit_log("JRV", res)
+            self.emit_log("JRV", res, target_ws=source_ws)
             self.respond_for_origin(res, origin_id, source_ws)
             return "ok", res
 
         # Fast-path: Allowlisted desktop app launch (multi-target)
-        if action == "open_app" or lower.startswith(("open ", "launch ")):
+        if action == "open_app" or lower.startswith(("open ", "launch ", "start ")):
             raw_target = (
                 clean.split(" ", 1)[1].strip()
-                if lower.startswith(("open ", "launch ")) and " " in clean
+                if lower.startswith(("open ", "launch ", "start ")) and " " in clean
                 else clean
             )
             targets = self._split_app_targets(raw_target)
@@ -1069,22 +1636,66 @@ class JarvisBridgeRuntime:
                 return "error", "Specify an application target."
             results = []
             had_error = False
+            web_skip_proc_check = {"youtube", "yt", "github", "spotify", "maps", "calendar", "settings"}
             for t in targets:
-                if _is_process_running(t):
-                    results.append(f"{t} already running")
+                norm_t = _normalize_app_name(t)
+                if norm_t not in web_skip_proc_check and not re.match(r"^https?://", norm_t) and _is_process_running(norm_t):
+                    results.append(f"{norm_t} already running")
                 else:
-                    launched_msg = self.mode_engine.launch_target(t)
-                    if any(w in launched_msg.lower() for w in ("could not", "error", "warning")):
+                    launched_msg = self.mode_engine.launch_target(norm_t)
+                    if any(w in launched_msg.lower() for w in ("could not", "error", "warning", "safeguard")):
                         had_error = True
                     results.append(launched_msg)
             res = " | ".join(results)
-            self.emit_log("ERR" if had_error else "JRV", res)
+            self.emit_log("ERR" if had_error else "JRV", res, target_ws=source_ws)
             self.respond_for_origin(res, origin_id, source_ws)
             return ("error" if had_error else "ok"), res
 
+        # Friendly local greetings/help before Ollama fallback
+        # Wake-word / conversational greetings
+        greet_norm = " ".join(re.sub(r"[^a-z\s']", " ", lower).split())
+        if greet_norm in (
+            "hi",
+            "hello",
+            "hey",
+            "yo",
+            "sup",
+            "jarvis",
+            "hey jarvis",
+            "hi jarvis",
+            "yo jarvis",
+            "what's up",
+            "are you there",
+        ):
+            host_entry = self.registry.get(self.host_device_id, {})
+            online_count = sum(1 for d in self.registry.values() if d.get("online"))
+            addr = self.mode_engine.address()
+            llm_note = (
+                f"LLM ready ({self.brain.model})."
+                if self.brain.host and self.brain.is_active
+                else "Ollama not set — peer Q&A, apps, modes, tasks, and lock are live."
+            )
+            reply = f"Online, {addr}. {host_entry.get('name', 'Host')} in {host_entry.get('mode', 'Normal')} mode, {online_count} peer(s) online. {llm_note}"
+            self.emit_log("JRV", reply, target_ws=source_ws)
+            self.respond_for_origin(reply, origin_id, source_ws)
+            return "ok", reply
+
+        if greet_norm == "help":
+            reply = "Commands: open <app> [on phone|on laptop|on both] | lock [laptop|phone] | unlock [device] | mode <normal|gaming|productivity|batla> | is my phone connected? | laptop cpu | status | add task <title>"
+            self.emit_log("JRV", reply, target_ws=source_ws)
+            self.respond_for_origin(reply, origin_id, source_ws)
+            return "ok", reply
+
+        # Graceful fallback when JARVIS_OLLAMA_HOST is not configured
+        if not self.brain.host:
+            reply = "LLM offline — built-in commands & peer Q&A active."
+            self.emit_log("JRV", reply, target_ws=source_ws)
+            self.respond_for_origin(reply, origin_id, source_ws)
+            return "ok", reply
+
         # Mode Engine + Ollama Brain fallback
         reply = str(self.mode_engine.process_query(clean))
-        self.emit_log("JRV", reply)
+        self.emit_log("JRV", reply, target_ws=source_ws)
         self.respond_for_origin(reply, origin_id, source_ws)
         return "ok", reply
 
@@ -1093,6 +1704,7 @@ class JarvisBridgeRuntime:
         text: str,
         target: Optional[str] = None,
         action: Optional[str] = None,
+        source_ws: Optional[WebSocket] = None,
     ) -> str:
         res = self.execute_command_envelope(
             cmd_id=str(uuid.uuid4()),
@@ -1100,7 +1712,7 @@ class JarvisBridgeRuntime:
             target_selector=target,
             action=action,
             payload={"text": text},
-            source_ws=None,
+            source_ws=source_ws,
         )
         return str(res.get("detail", ""))
 
@@ -1115,19 +1727,22 @@ class JarvisBridgeRuntime:
                     parts.append(cleaned)
         return list(dict.fromkeys(parts))
 
-    def set_mic_enabled(self, enabled: bool) -> None:
+    def set_mic_enabled(
+        self,
+        enabled: bool,
+        origin_ws: Optional[WebSocket] = None,
+    ) -> None:
+        # Mic state is local to each device; never broadcast it to peer clients.
         self.mic_enabled = enabled
-        self.broadcast_threadsafe({"type": "listening", "isListening": enabled})
         if not enabled:
             self._mic_stop_event.set()
-            self.emit_log("SYS", "VOICE CAPTURE DISARMED")
+            self.emit_log("SYS", "VOICE CAPTURE DISARMED", target_ws=origin_ws)
             return
 
         ears = self._ensure_ears()
         if ears is None:
             self.mic_enabled = False
-            self.broadcast_threadsafe({"type": "listening", "isListening": False})
-            self.emit_log("ERR", "JarvisEars audio device unavailable on host.")
+            self.emit_log("ERR", "JarvisEars audio device unavailable on host.", target_ws=origin_ws)
             return
 
         self._mic_stop_event.clear()
@@ -1135,7 +1750,7 @@ class JarvisBridgeRuntime:
             return
 
         def _listen_loop() -> None:
-            self.emit_log("SYS", "VOICE CAPTURE ARMED")
+            self.emit_log("SYS", "VOICE CAPTURE ARMED", target_ws=origin_ws)
             while self.mic_enabled and not self._mic_stop_event.is_set():
                 if self._is_speaking or time.monotonic() < self._speaking_cooldown_until:
                     time.sleep(0.12)
@@ -1143,14 +1758,13 @@ class JarvisBridgeRuntime:
                 try:
                     transcript = ears.listen_command(stop_event=self._mic_stop_event)
                     if transcript and self.mic_enabled:
-                        self.emit_log("CMD", transcript)
-                        self.execute_command(transcript)
+                        self.emit_log("CMD", transcript, target_ws=origin_ws)
+                        self.execute_command(transcript, source_ws=origin_ws)
                 except Exception as exc:
-                    self.emit_log("ERR", f"Mic stream error: {exc}")
+                    self.emit_log("ERR", f"Mic stream error: {exc}", target_ws=origin_ws)
                     break
                 time.sleep(0.1)
             self.mic_enabled = False
-            self.broadcast_threadsafe({"type": "listening", "isListening": False})
 
         self._mic_thread = threading.Thread(target=_listen_loop, daemon=True)
         self._mic_thread.start()
@@ -1161,11 +1775,22 @@ runtime = JarvisBridgeRuntime()
 
 async def telemetry_loop() -> None:
     psutil.cpu_percent(interval=None)
+    tick = 0
     while True:
         await asyncio.sleep(1.5)
+        tick += 1
         if runtime.clients:
             snap = await asyncio.to_thread(runtime.collect_telemetry)
+            runtime.update_host_peer_state(snap)
             await runtime.broadcast({"type": "telemetry", "telemetry": snap})
+            if tick % 4 == 0:
+                await runtime.broadcast(
+                    {
+                        "type": "devices_updated",
+                        "devices": runtime.get_devices_payload(),
+                        "timestamp": now_hms(),
+                    }
+                )
 
 
 async def registry_ttl_loop() -> None:
@@ -1386,6 +2011,7 @@ async def websocket_endpoint(websocket: WebSocket) -> None:
                     role=str(payload.get("role", "other")),
                     platform_str=str(payload.get("platform", "")),
                     allow=payload.get("allow"),
+                    state=payload.get("state") if isinstance(payload.get("state"), dict) else None,
                 )
                 await runtime.broadcast(
                     {
@@ -1396,9 +2022,10 @@ async def websocket_endpoint(websocket: WebSocket) -> None:
                 )
                 continue
 
-            if msg_type == "heartbeat":
+            if msg_type in ("heartbeat", "state_update"):
                 dev_id = str(payload.get("device_id", ""))
-                runtime.touch_peer_heartbeat(websocket, dev_id)
+                state_obj = payload.get("state") if isinstance(payload.get("state"), dict) else None
+                runtime.touch_peer_heartbeat(websocket, dev_id, state=state_obj)
                 await runtime.broadcast(
                     {
                         "type": "devices_updated",
@@ -1521,11 +2148,10 @@ async def websocket_endpoint(websocket: WebSocket) -> None:
                     origin_ws, _tid, _act, _ts = pending_ack
                     if origin_ws is not None:
                         await runtime.send_to_client(origin_ws, ack_msg)
-                else:
-                    await runtime.broadcast(ack_msg)
+                # ACKs go only to the requesting device; never broadcast.
                 continue
 
-            if msg_type == "command":
+            if msg_type in ("command", "device_lock", "device_unlock"):
                 cmd_id = str(payload.get("id") or uuid.uuid4())
                 from_id = str(
                     payload.get("from")
@@ -1534,11 +2160,21 @@ async def websocket_endpoint(websocket: WebSocket) -> None:
                 )
                 target_sel = payload.get("target")
                 target_str = str(target_sel).strip() if target_sel is not None else None
-                action_val = payload.get("action")
-                action_str = str(action_val).strip() if action_val is not None else None
+                if msg_type in ("device_lock", "device_unlock"):
+                    action_str = msg_type
+                else:
+                    action_val = payload.get("action")
+                    action_str = str(action_val).strip() if action_val is not None else None
                 cmd_payload = payload.get("payload")
                 if not isinstance(cmd_payload, dict):
-                    cmd_payload = {"text": str(payload.get("text", ""))}
+                    default_text = (
+                        "lock"
+                        if msg_type == "device_lock"
+                        else "unlock"
+                        if msg_type == "device_unlock"
+                        else str(payload.get("text", ""))
+                    )
+                    cmd_payload = {"text": default_text}
                 threading.Thread(
                     target=runtime.execute_command_envelope,
                     args=(cmd_id, from_id, target_str, action_str, cmd_payload, websocket),
@@ -1564,11 +2200,11 @@ async def websocket_endpoint(websocket: WebSocket) -> None:
 
             elif msg_type == "toggle_mic":
                 enabled = bool(payload.get("enabled", False))
-                runtime.set_mic_enabled(enabled)
+                runtime.set_mic_enabled(enabled, origin_ws=websocket)
 
             elif msg_type == "unload_vram":
                 res = await asyncio.to_thread(runtime.brain.unload_model)
-                runtime.emit_log("JRV", res)
+                runtime.emit_log("JRV", res, target_ws=websocket)
                 runtime.speak_async(res)
 
             elif msg_type == "task_action":

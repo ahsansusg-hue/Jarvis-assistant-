@@ -295,6 +295,23 @@ class JarvisModeEngine:
             return macro_res
 
         addr = self.address()
+
+        # Wake-word / conversational greetings before any Ollama call
+        greet_norm = " ".join(re.sub(r"[^a-z\s']", " ", (user_text or "").lower()).split())
+        if greet_norm in (
+            "hi",
+            "hello",
+            "hey",
+            "yo",
+            "sup",
+            "jarvis",
+            "hey jarvis",
+            "hi jarvis",
+            "yo jarvis",
+            "what's up",
+            "are you there",
+        ):
+            return f"Online, {addr}. Ready for commands."
         active_mode = self.config.settings.get("active_mode", "Normal")
         mode_cfg = self.config.settings["modes"].get(active_mode, {})
 
