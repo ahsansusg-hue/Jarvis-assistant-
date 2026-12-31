@@ -82,6 +82,11 @@ export interface JarvisSettings {
   auto_listen_after_reply: boolean;
   ollama_model: string;
   batla_quote: string;
+  llm_provider?: string;
+  llm_adapter?: string;
+  llm_base_url?: string;
+  llm_model?: string;
+  llm_key_present?: boolean;
   host_device_id?: string;
   modes: Record<JarvisMode, ModeProfile>;
   devices?: Record<string, Partial<RegisteredDevice>>;

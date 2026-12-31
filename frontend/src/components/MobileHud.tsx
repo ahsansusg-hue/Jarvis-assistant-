@@ -201,7 +201,10 @@ export const MobileHud: React.FC<MobileHudProps> = ({
                 {dedupedLogs.map((entry) => (
                   <div
                     key={entry.id}
-                    className="flex items-baseline gap-2 border-l border-struct pl-2"
+                    className={cn(
+                      "flex items-baseline gap-2 border-l border-struct pl-2",
+                      (entry.level === "CMD" || entry.level === "JRV") && "hud-log-entry"
+                    )}
                   >
                     <span className="shrink-0 text-[9px] text-[var(--hud-ink-muted)] tabular-nums">
                       {entry.timestamp}
@@ -545,10 +548,11 @@ export const MobileHud: React.FC<MobileHudProps> = ({
               key={tab.id}
               type="button"
               onClick={() => setActiveTab(tab.id)}
+              data-active={active}
               className={cn(
-                "hud-theme-transition flex items-center justify-center border-r border-struct text-[10px] font-semibold uppercase tracking-[0.14em] last:border-r-0",
+                "hud-theme-transition hud-nav-tab relative flex items-center justify-center border-r border-struct text-[10px] font-semibold uppercase tracking-[0.14em] last:border-r-0",
                 active
-                  ? "border-t-2 border-t-primary bg-panel-elevated text-primary"
+                  ? "bg-panel-elevated text-primary"
                   : "text-[var(--hud-ink-muted)] hover:text-foreground"
               )}
             >

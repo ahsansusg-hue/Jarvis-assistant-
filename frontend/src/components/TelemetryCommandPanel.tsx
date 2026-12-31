@@ -407,7 +407,10 @@ export const TelemetryCommandPanel: React.FC<TelemetryCommandPanelProps> = ({
             {dedupedLogs.map((entry) => (
               <div
                 key={entry.id}
-                className="flex items-baseline gap-2 border-l border-struct pl-2"
+                className={cn(
+                  "flex items-baseline gap-2 border-l border-struct pl-2",
+                  (entry.level === "CMD" || entry.level === "JRV") && "hud-log-entry"
+                )}
               >
                 <span className="shrink-0 text-[9px] text-[var(--hud-ink-muted)] tabular-nums">
                   {entry.timestamp}

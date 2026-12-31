@@ -16,7 +16,7 @@ export const DialogOverlay = React.forwardRef<
   <DialogPrimitive.Overlay
     ref={ref}
     className={cn(
-      "fixed inset-0 z-50 bg-[#0A0A0B]/90 transition-opacity duration-150",
+      "hud-overlay-fade fixed inset-0 z-50 bg-[#0A0A0B]/90",
       className
     )}
     {...props}
@@ -33,7 +33,7 @@ export const DialogContent = React.forwardRef<
     <DialogPrimitive.Content
       ref={ref}
       className={cn(
-        "hud-theme-transition fixed left-1/2 top-1/2 z-50 w-[94vw] max-w-3xl -translate-x-1/2 -translate-y-1/2 rounded-none border border-struct bg-panel p-0 text-foreground focus:outline-none",
+        "hud-theme-transition hud-dialog-pop fixed left-1/2 top-1/2 z-50 w-[94vw] max-w-3xl -translate-x-1/2 -translate-y-1/2 rounded-none border border-struct bg-panel p-0 text-foreground focus:outline-none",
         className
       )}
       {...props}

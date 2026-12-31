@@ -50,9 +50,9 @@ export const ToastHost: React.FC<ToastHostProps> = ({ toast }) => {
       <div
         style={{
           transitionProperty: "transform, opacity",
-          transitionDuration: "260ms",
+          transitionDuration: "200ms",
           transitionTimingFunction: "cubic-bezier(0.22, 1, 0.36, 1)",
-          transform: visible ? "translateY(0) scale(1)" : "translateY(14px) scale(0.96)",
+          transform: visible ? "translateY(0) scale(1)" : "translateY(10px) scale(0.98)",
           opacity: visible ? 1 : 0,
         }}
         className="flex max-w-[90vw] items-center gap-2 border border-[#27272a] bg-[#09090b] px-3 py-1.5 font-mono text-[11px] uppercase tracking-[0.08em] text-[#fafafa]"

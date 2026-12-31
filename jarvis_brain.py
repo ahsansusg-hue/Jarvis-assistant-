@@ -2,11 +2,13 @@ import json
 import os
 import urllib.error
 import urllib.request
-from typing import Optional
+from typing import Any, Dict, Optional
+
+from jarvis_llm import cloud_complete
 
 
 class JarvisBrain:
-    """100% local LLM brain powered by Ollama (zero API keys, zero cloud quotas)."""
+    """Local Ollama brain with optional universal cloud API fallback."""
 
     def __init__(
         self,
@@ -14,6 +16,7 @@ class JarvisBrain:
         model: Optional[str] = None,
         host: Optional[str] = None,
         timeout: int = 45,
+        cloud_config: Optional[Dict[str, Any]] = None,
     ):
         self.task_engine = task_engine
         self.model = (
@@ -26,7 +29,25 @@ class JarvisBrain:
             or "http://127.0.0.1:11434"
         ).strip().rstrip("/")
         self.timeout = timeout
+        self.cloud_config: Dict[str, Any] = dict(cloud_config or {})
         self.is_active = self._check_connection()
+
+    def set_cloud_config(self, config: Optional[Dict[str, Any]]) -> None:
+        self.cloud_config = dict(config or {})
+
+    def cloud_ready(self) -> bool:
+        cfg = self.cloud_config or {}
+        provider = str(cfg.get("provider") or "").strip().lower()
+        if not provider or provider == "ollama":
+            return False
+        base_url = str(cfg.get("base_url") or "").strip()
+        model = str(cfg.get("model") or "").strip()
+        api_key = str(cfg.get("api_key") or "").strip()
+        if not base_url or not model:
+            return False
+        if provider != "custom" and not api_key:
+            return False
+        return True
 
     def _check_connection(self) -> bool:
         if not self.host:
@@ -51,9 +72,24 @@ class JarvisBrain:
         return False
 
     def think(self, prompt: str) -> str:
-        """Generates a response locally via Ollama."""
+        """Generates a response via cloud API when configured, else local Ollama."""
         if not prompt or not prompt.strip():
             return "Say that again, Boss."
+
+        system_instruction = (
+            "You are JARVIS, a sharp, local AI assistant. "
+            "Keep replies concise, direct, and punchy (1–2 sentences unless asked for detail)."
+        )
+
+        if self.cloud_ready():
+            try:
+                reply = cloud_complete(self.cloud_config, prompt, system_instruction).strip()
+                if reply:
+                    return reply
+            except Exception as e:
+                print(f"[!] Cloud LLM error: {e}")
+                if not (self.host and (self.is_active or self._check_connection())):
+                    return "Cloud LLM request failed, Boss. Check the provider settings and key."
 
         if not self.host:
             return "LLM offline — built-in commands & peer Q&A active."
@@ -63,11 +99,6 @@ class JarvisBrain:
 
         if not self.model:
             return "No local Ollama model is available, Boss. Pull a model or set JARVIS_OLLAMA_MODEL."
-
-        system_instruction = (
-            "You are JARVIS, a sharp, local AI assistant. "
-            "Keep replies concise, direct, and punchy (1–2 sentences unless asked for detail)."
-        )
 
         payload = {
             "model": self.model,

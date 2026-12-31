@@ -19,6 +19,9 @@ export default defineConfig(({ mode }) => {
       host: true,
       port: 5173,
       strictPort: true,
+      watch: {
+        ignored: ["**/src-tauri/**"],
+      },
       proxy: bridgeTarget
         ? {
             "/api": {

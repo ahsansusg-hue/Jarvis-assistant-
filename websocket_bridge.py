@@ -34,7 +34,9 @@ from pydantic import BaseModel
 from jarvis_brain import JarvisBrain
 from jarvis_config import JarvisConfig
 from jarvis_core import TaskEngine
+from jarvis_llm import llm_config_from_settings, verify_llm
 from jarvis_modes import JarvisModeEngine
+from jarvis_ollama import OllamaProvisioner, probe_ollama
 from jarvis_system import JarvisSystem
 
 try:
@@ -57,6 +59,7 @@ VALID_ACTIONS = (
     "device_unlock",
 )
 DEFAULT_PEER_ALLOW = ["open_app", "notify"]
+_SECRET_SETTING_KEYS = ("llm_api_key",)
 DEVICE_TTL_SECONDS = 45.0
 DEVICE_EVICT_SECONDS = 180.0
 ACK_TIMEOUT_SECONDS = 12.0
@@ -245,6 +248,29 @@ def _normalize_allow(raw: Any, fallback: Optional[List[str]] = None) -> List[str
     return list(fallback if fallback is not None else DEFAULT_PEER_ALLOW)
 
 
+def _strip_secret_settings(raw_cfg: Dict[str, Any]) -> Dict[str, Any]:
+    """Remove secret keys from settings payloads before persistence or broadcast."""
+    out: Dict[str, Any] = {}
+    for key, value in (raw_cfg or {}).items():
+        lowered = str(key).lower()
+        if lowered in _SECRET_SETTING_KEYS or lowered.endswith("_api_key") or lowered == "llm_key_present":
+            continue
+        out[key] = value
+    return out
+
+
+def sanitize_settings_for_client(settings: Optional[Dict[str, Any]]) -> Dict[str, Any]:
+    """Return a client-safe copy of settings with API keys stripped."""
+    source = settings or {}
+    clean: Dict[str, Any] = json.loads(json.dumps(source, default=str))
+    for key in list(clean.keys()):
+        lowered = str(key).lower()
+        if lowered in _SECRET_SETTING_KEYS or lowered.endswith("_api_key"):
+            clean.pop(key, None)
+    clean["llm_key_present"] = bool(str(source.get("llm_api_key") or "").strip())
+    return clean
+
+
 def _sanitize_device_cfg(raw_cfg: Dict[str, Any]) -> Dict[str, Any]:
     """Keep only permitted metadata; never persist raw PINs, passwords, or secrets."""
     routing = str(raw_cfg.get("routing", "LOCAL")).strip().upper()
@@ -316,14 +342,28 @@ class TaskPatchRequest(BaseModel):
     status: str
 
 
+class LlmVerifyRequest(BaseModel):
+    provider: Optional[str] = None
+    adapter: Optional[str] = None
+    base_url: Optional[str] = None
+    model: Optional[str] = None
+    api_key: Optional[str] = None
+
+
 class JarvisBridgeRuntime:
     def __init__(self) -> None:
         self.config = JarvisConfig()
         self.task_engine = TaskEngine(filename="tasks.json")
         self.system = JarvisSystem()
         model_name = self.config.settings.get("ollama_model") or os.getenv("JARVIS_OLLAMA_MODEL") or ""
-        self.brain = JarvisBrain(task_engine=self.task_engine, model=model_name)
+        self.brain = JarvisBrain(
+            task_engine=self.task_engine,
+            model=model_name,
+            cloud_config=llm_config_from_settings(self.config.settings),
+        )
         self.mode_engine = JarvisModeEngine(self.config, self.system, self.brain)
+        self.ollama_provisioner = OllamaProvisioner()
+        self._ollama_provision_applied = False
 
         self.speaker = self._init_speaker()
         self.ears = None  # Lazy-initialized when VOICE / MIC is armed
@@ -353,6 +393,16 @@ class JarvisBridgeRuntime:
         self.registry: Dict[str, Dict[str, Any]] = {}
         self._init_host_peer()
         self.loop: Optional[asyncio.AbstractEventLoop] = None
+
+    def public_settings(self) -> Dict[str, Any]:
+        return sanitize_settings_for_client(self.config.settings)
+
+    def refresh_llm_runtime(self) -> None:
+        cfg = self.config.settings
+        self.brain.model = str(cfg.get("ollama_model") or self.brain.model or "").strip()
+        self.brain.set_cloud_config(llm_config_from_settings(cfg))
+        if str(cfg.get("llm_provider") or "").strip().lower() == "ollama":
+            self.brain.is_active = self.brain._check_connection()
 
     def _init_host_peer(self) -> None:
         saved_devices = self.config.settings.get("devices")
@@ -817,7 +867,7 @@ class JarvisBridgeRuntime:
         return {
             "type": "init_state",
             "activeMode": self.config.settings.get("active_mode", "Normal"),
-            "settings": self.config.settings,
+            "settings": self.public_settings(),
             "tasks": self.task_engine.list_tasks(),
             "devices": self.get_devices_payload(),
             "telemetry": snap,
@@ -1903,21 +1953,23 @@ async def remove_task(task_id: int) -> Dict[str, Any]:
 
 @app.get("/api/settings")
 def get_settings() -> Dict[str, Any]:
-    return runtime.config.settings
+    return runtime.public_settings()
 
 
 @app.post("/api/settings")
 async def save_settings(new_settings: Dict[str, Any]) -> Dict[str, Any]:
-    devices_patch = new_settings.pop("devices", None)
+    clean_incoming = dict(new_settings or {})
+    clean_incoming.pop("llm_key_present", None)
+    devices_patch = clean_incoming.pop("devices", None)
     if isinstance(devices_patch, dict):
         runtime.apply_device_overrides(devices_patch)
-    runtime.config.settings.update(new_settings)
+    runtime.config.settings.update(clean_incoming)
     runtime.config.save_settings()
-    runtime.brain.model = runtime.config.settings.get("ollama_model", runtime.brain.model)
+    runtime.refresh_llm_runtime()
     await runtime.broadcast(
         {
             "type": "settings_updated",
-            "settings": runtime.config.settings,
+            "settings": runtime.public_settings(),
             "message": "SETTINGS SAVED TO JARVIS_SETTINGS.JSON",
             "timestamp": now_hms(),
         }
@@ -1929,7 +1981,78 @@ async def save_settings(new_settings: Dict[str, Any]) -> Dict[str, Any]:
             "timestamp": now_hms(),
         }
     )
-    return runtime.config.settings
+    return runtime.public_settings()
+
+
+@app.post("/api/llm/verify")
+async def verify_llm_endpoint(req: LlmVerifyRequest) -> Dict[str, Any]:
+    stored = llm_config_from_settings(runtime.config.settings)
+    provider = (req.provider or stored.get("provider") or "custom").strip().lower()
+    if req.api_key is not None and req.api_key != "":
+        api_key = req.api_key.strip()
+    elif provider == stored.get("provider"):
+        api_key = stored.get("api_key", "")
+    else:
+        api_key = ""
+    payload = {
+        "provider": provider,
+        "adapter": req.adapter or stored.get("adapter") or "",
+        "base_url": req.base_url or stored.get("base_url") or "",
+        "model": req.model or stored.get("model") or "",
+        "api_key": api_key,
+    }
+    return await asyncio.to_thread(verify_llm, payload)
+
+
+@app.get("/api/ollama/probe")
+async def ollama_probe_endpoint() -> Dict[str, Any]:
+    return await asyncio.to_thread(probe_ollama)
+
+
+@app.post("/api/ollama/provision")
+def start_ollama_provision() -> Dict[str, Any]:
+    runtime._ollama_provision_applied = False
+    return runtime.ollama_provisioner.start()
+
+
+@app.get("/api/ollama/provision/status")
+async def ollama_provision_status() -> Dict[str, Any]:
+    snap = runtime.ollama_provisioner.snapshot()
+    if snap.get("done") and not runtime._ollama_provision_applied:
+        runtime._ollama_provision_applied = True
+        model = str(snap.get("targetModel") or "qwen2.5:3b")
+        runtime.config.settings["ollama_model"] = model
+        runtime.config.settings["llm_provider"] = "ollama"
+        runtime.config.settings["llm_model"] = model
+        runtime.config.settings["llm_base_url"] = str(snap.get("host") or "")
+        runtime.config.save_settings()
+        await asyncio.to_thread(runtime.refresh_llm_runtime)
+        await runtime.broadcast(
+            {
+                "type": "settings_updated",
+                "settings": runtime.public_settings(),
+                "message": "LOCAL OLLAMA READY",
+                "timestamp": now_hms(),
+            }
+        )
+    return snap
+
+
+@app.post("/api/setup/reset")
+async def reset_setup() -> Dict[str, Any]:
+    for key in ("llm_provider", "llm_adapter", "llm_base_url", "llm_model", "llm_api_key"):
+        runtime.config.settings[key] = ""
+    runtime.config.save_settings()
+    runtime.refresh_llm_runtime()
+    await runtime.broadcast(
+        {
+            "type": "settings_updated",
+            "settings": runtime.public_settings(),
+            "message": "ONBOARDING RESET",
+            "timestamp": now_hms(),
+        }
+    )
+    return {"ok": True, "settings": runtime.public_settings()}
 
 
 @app.post("/api/mode/{mode_name}")
@@ -2241,18 +2364,18 @@ async def websocket_endpoint(websocket: WebSocket) -> None:
             elif msg_type == "update_settings":
                 new_cfg = payload.get("settings")
                 if isinstance(new_cfg, dict):
+                    # API keys are never accepted or broadcast over WebSocket.
+                    new_cfg = _strip_secret_settings(new_cfg)
                     devices_patch = new_cfg.pop("devices", None)
                     if isinstance(devices_patch, dict):
                         runtime.apply_device_overrides(devices_patch)
                     runtime.config.settings.update(new_cfg)
                     runtime.config.save_settings()
-                    runtime.brain.model = runtime.config.settings.get(
-                        "ollama_model", runtime.brain.model
-                    )
+                    runtime.refresh_llm_runtime()
                     await runtime.broadcast(
                         {
                             "type": "settings_updated",
-                            "settings": runtime.config.settings,
+                            "settings": runtime.public_settings(),
                             "message": "SETTINGS SYNCED TO JARVIS_SETTINGS.JSON",
                             "timestamp": now_hms(),
                         }

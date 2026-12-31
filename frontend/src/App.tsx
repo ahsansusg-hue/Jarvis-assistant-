@@ -8,11 +8,19 @@ import { TopNavBar } from "@/components/TopNavBar";
 import { CadCoreViewport } from "@/components/viewport/CadCoreViewport";
 import { ModeProvider, useModeColor } from "@/context/ModeContext";
 import { useJarvisSocket } from "@/hooks/useJarvisSocket";
-import { hasCompletedSetup } from "@/lib/localConfig";
+import {
+  clearSetupQueryParam,
+  hasCompletedSetup,
+  isSetupForcedByUrl,
+  resetLocalSetup,
+} from "@/lib/localConfig";
+import { resetBridgeLlmConfig } from "@/lib/llmPresets";
 import { cn } from "@/lib/utils";
 import type { CoreGeometry, JarvisSettings, StackState } from "@/types/jarvis";
 
-const HudWorkspace: React.FC = () => {
+const HudWorkspace: React.FC<{ onResetSetup: () => void }> = ({
+  onResetSetup,
+}) => {
   const { mode, setMode } = useModeColor();
   const [coreGeometry, setCoreGeometry] = useState<CoreGeometry>("sphere");
   const [stackState, setStackState] = useState<StackState>("locked");
@@ -238,6 +246,7 @@ const HudWorkspace: React.FC = () => {
         onPingDevice={pingDevice}
         onSaveSettings={(next) => updateSettings(next as unknown as JarvisSettings)}
         onUnloadVram={unloadVram}
+        onResetSetup={onResetSetup}
       />
       <ToastHost toast={toast} />
     </div>
@@ -245,21 +254,32 @@ const HudWorkspace: React.FC = () => {
 };
 
 export function App() {
-  const [setupComplete, setSetupComplete] = useState<boolean>(() =>
-    hasCompletedSetup()
+  const [setupComplete, setSetupComplete] = useState<boolean>(
+    () => hasCompletedSetup() && !isSetupForcedByUrl()
   );
+
+  const handleSetupComplete = () => {
+    clearSetupQueryParam();
+    setSetupComplete(true);
+  };
+
+  const handleResetSetup = () => {
+    resetLocalSetup();
+    void resetBridgeLlmConfig();
+    setSetupComplete(false);
+  };
 
   if (!setupComplete) {
     return (
       <ModeProvider initialMode="Normal">
-        <FirstRunSetup onComplete={() => setSetupComplete(true)} />
+        <FirstRunSetup onComplete={handleSetupComplete} />
       </ModeProvider>
     );
   }
 
   return (
     <ModeProvider initialMode="Normal">
-      <HudWorkspace />
+      <HudWorkspace onResetSetup={handleResetSetup} />
     </ModeProvider>
   );
 }

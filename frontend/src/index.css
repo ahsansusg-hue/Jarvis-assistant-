@@ -171,10 +171,341 @@ nav button:not([aria-pressed="true"]):not([data-active="true"]):hover {
   background: var(--hud-border-hover);
 }
 
+/* ------------------------------------------------------------------
+   Aerospace micro-motion system
+   Transform + opacity only. 140ms-220ms cubic-bezier(0.22, 1, 0.36, 1).
+   ------------------------------------------------------------------ */
+:root {
+  --hud-ease: cubic-bezier(0.22, 1, 0.36, 1);
+  --hud-dur-fast: 140ms;
+  --hud-dur-base: 180ms;
+  --hud-dur-slow: 200ms;
+  --hud-dur-max: 220ms;
+}
+
+@keyframes hudStepForward {
+  from {
+    opacity: 0;
+    transform: translateX(14px);
+  }
+  to {
+    opacity: 1;
+    transform: translateX(0);
+  }
+}
+
+@keyframes hudStepBack {
+  from {
+    opacity: 0;
+    transform: translateX(-14px);
+  }
+  to {
+    opacity: 1;
+    transform: translateX(0);
+  }
+}
+
+.hud-step-forward {
+  animation: hudStepForward var(--hud-dur-slow) var(--hud-ease) both;
+}
+
+.hud-step-back {
+  animation: hudStepBack var(--hud-dur-slow) var(--hud-ease) both;
+}
+
+@keyframes hudModalPop {
+  from {
+    opacity: 0;
+    transform: scale(0.98);
+  }
+  to {
+    opacity: 1;
+    transform: scale(1);
+  }
+}
+
+.hud-modal-pop {
+  animation: hudModalPop var(--hud-dur-slow) var(--hud-ease) both;
+}
+
+@keyframes hudDialogPop {
+  from {
+    opacity: 0;
+    transform: translate(-50%, -50%) scale(0.98);
+  }
+  to {
+    opacity: 1;
+    transform: translate(-50%, -50%) scale(1);
+  }
+}
+
+.hud-dialog-pop {
+  animation: hudDialogPop var(--hud-dur-slow) var(--hud-ease) both;
+}
+
+@keyframes hudOverlayFade {
+  from {
+    opacity: 0;
+  }
+  to {
+    opacity: 1;
+  }
+}
+
+.hud-overlay-fade {
+  animation: hudOverlayFade var(--hud-dur-base) var(--hud-ease) both;
+}
+
+@keyframes hudLogEntry {
+  from {
+    opacity: 0;
+    transform: translateY(6px);
+  }
+  to {
+    opacity: 1;
+    transform: translateY(0);
+  }
+}
+
+.hud-log-entry {
+  animation: hudLogEntry var(--hud-dur-base) var(--hud-ease) both;
+}
+
+/* Sliding active underline (step indicator, tabs, mobile nav) */
+.hud-step-indicator::after,
+.hud-tab-trigger::after,
+.hud-nav-tab::after {
+  content: "";
+  position: absolute;
+  left: 0;
+  right: 0;
+  height: 2px;
+  background-color: #fafafa;
+  transform: scaleX(0);
+  opacity: 0;
+  transition:
+    transform var(--hud-dur-base) var(--hud-ease),
+    opacity var(--hud-dur-fast) var(--hud-ease);
+}
+
+.hud-step-indicator::after {
+  bottom: -1px;
+  transform-origin: left center;
+}
+
+.hud-step-indicator[data-active="true"]::after {
+  transform: scaleX(1);
+  opacity: 1;
+}
+
+.hud-tab-trigger::after {
+  bottom: 0;
+  transform-origin: center;
+}
+
+.hud-tab-trigger[data-state="active"]::after {
+  transform: scaleX(1);
+  opacity: 1;
+}
+
+.hud-nav-tab::after {
+  top: 0;
+  transform-origin: left center;
+}
+
+.hud-nav-tab[data-active="true"]::after {
+  transform: scaleX(1);
+  opacity: 1;
+}
+
+/* Crisp monochrome switch with sliding thumb */
+.hud-switch {
+  position: relative;
+  display: inline-flex;
+  align-items: center;
+  width: 36px;
+  height: 20px;
+  border: 1px solid #27272a;
+  background-color: #000000;
+  transition:
+    border-color var(--hud-dur-base) var(--hud-ease),
+    background-color var(--hud-dur-base) ease;
+  flex-shrink: 0;
+}
+
+.hud-switch-thumb {
+  position: absolute;
+  top: 2px;
+  left: 2px;
+  width: 14px;
+  height: 14px;
+  background-color: #71717a;
+  transform: translateX(0);
+  transition:
+    transform var(--hud-dur-base) var(--hud-ease),
+    background-color var(--hud-dur-base) ease;
+}
+
+.hud-switch[aria-checked="true"] {
+  border-color: #fafafa;
+}
+
+.hud-switch[aria-checked="true"] .hud-switch-thumb {
+  transform: translateX(16px);
+  background-color: #fafafa;
+}
+
+/* Crisp monochrome controls for onboarding */
+.hud-btn {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 0.4rem;
+  height: 34px;
+  padding: 0 0.9rem;
+  border: 1px solid #27272a;
+  background-color: #09090b;
+  color: #fafafa;
+  font-family: "JetBrains Mono", "Fira Code", Consolas, monospace;
+  font-size: 11px;
+  font-weight: 600;
+  text-transform: uppercase;
+  letter-spacing: 0.12em;
+  cursor: pointer;
+  transition:
+    transform var(--hud-dur-fast) var(--hud-ease),
+    background-color var(--hud-dur-base) ease,
+    border-color var(--hud-dur-base) ease,
+    color var(--hud-dur-base) ease,
+    opacity var(--hud-dur-base) ease;
+}
+
+.hud-btn:hover:not(:disabled) {
+  border-color: #fafafa;
+  background-color: #111113;
+}
+
+.hud-btn:active:not(:disabled) {
+  transform: scale(0.985);
+}
+
+.hud-btn:disabled {
+  opacity: 0.4;
+  cursor: not-allowed;
+}
+
+.hud-btn-primary {
+  border-color: #fafafa;
+  background-color: #fafafa;
+  color: #000000;
+}
+
+.hud-btn-primary:hover:not(:disabled) {
+  border-color: #ffffff;
+  background-color: #ffffff;
+  color: #000000;
+}
+
+.hud-input {
+  width: 100%;
+  height: 36px;
+  border: 1px solid #27272a;
+  background-color: #000000;
+  padding: 0 0.7rem;
+  font-family: "JetBrains Mono", "Fira Code", Consolas, monospace;
+  font-size: 11px;
+  color: #fafafa;
+  outline: none;
+  transition:
+    border-color var(--hud-dur-base) var(--hud-ease),
+    background-color var(--hud-dur-base) ease;
+}
+
+.hud-input::placeholder {
+  color: #71717a;
+}
+
+.hud-input:focus {
+  border-color: #fafafa;
+}
+
+.hud-chip {
+  cursor: pointer;
+  transition:
+    transform var(--hud-dur-fast) var(--hud-ease),
+    background-color var(--hud-dur-base) ease,
+    border-color var(--hud-dur-base) ease,
+    color var(--hud-dur-base) ease;
+}
+
+.hud-chip:hover {
+  border-color: #71717a;
+  color: #fafafa;
+}
+
+.hud-chip[data-active="true"]:hover {
+  border-color: #fafafa;
+  color: #000000;
+}
+
+.hud-chip:active {
+  transform: scale(0.985);
+}
+
+.hud-choice {
+  cursor: pointer;
+  transition:
+    transform var(--hud-dur-slow) var(--hud-ease),
+    border-color var(--hud-dur-base) var(--hud-ease),
+    background-color var(--hud-dur-base) ease;
+}
+
+.hud-choice:hover {
+  border-color: #fafafa;
+  background-color: #09090b;
+  transform: translateY(-1px);
+}
+
+.hud-choice:active {
+  transform: scale(0.99);
+}
+
+.hud-progress-track {
+  width: 100%;
+  height: 6px;
+  border: 1px solid #27272a;
+  background-color: #000000;
+  overflow: hidden;
+}
+
+.hud-progress-fill {
+  width: 100%;
+  height: 100%;
+  background-color: #fafafa;
+  transform-origin: left center;
+  transition: transform var(--hud-dur-slow) var(--hud-ease);
+}
+
 @media (prefers-reduced-motion: reduce) {
   .hud-theme-transition,
   .seedance-pill,
-  .seedance-reveal {
+  .seedance-reveal,
+  .hud-step-forward,
+  .hud-step-back,
+  .hud-modal-pop,
+  .hud-dialog-pop,
+  .hud-overlay-fade,
+  .hud-log-entry,
+  .hud-step-indicator::after,
+  .hud-tab-trigger::after,
+  .hud-nav-tab::after,
+  .hud-switch,
+  .hud-switch-thumb,
+  .hud-btn,
+  .hud-input,
+  .hud-chip,
+  .hud-choice,
+  .hud-progress-fill {
     animation: none !important;
     transition: none !important;
   }

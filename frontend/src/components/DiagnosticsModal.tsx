@@ -50,6 +50,7 @@ interface DiagnosticsModalProps {
   onPingDevice?: (deviceId: string) => void;
   onSaveSettings: (next: Record<string, unknown>) => void;
   onUnloadVram: () => void;
+  onResetSetup?: () => void;
 }
 
 const DEFAULT_OLLAMA_MODEL = import.meta.env.VITE_JARVIS_OLLAMA_MODEL ?? "";
@@ -147,6 +148,7 @@ export const DiagnosticsModal: React.FC<DiagnosticsModalProps> = ({
   onPingDevice,
   onSaveSettings,
   onUnloadVram,
+  onResetSetup,
 }) => {
   const [tab, setTab] = useState<
     "keywords" | "personal" | "modes" | "system" | "devices"
@@ -490,8 +492,8 @@ export const DiagnosticsModal: React.FC<DiagnosticsModalProps> = ({
   };
 
   return (
-    <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/80 p-4">
-      <div className="seedance-reveal flex max-h-[88vh] w-full max-w-3xl flex-col overflow-hidden rounded-2xl border border-zinc-800 bg-[#09090B] text-zinc-50">
+    <div className="hud-overlay-fade fixed inset-0 z-50 flex items-center justify-center bg-black/80 p-4">
+      <div className="hud-modal-pop flex max-h-[88vh] w-full max-w-3xl flex-col overflow-hidden rounded-2xl border border-zinc-800 bg-[#09090B] text-zinc-50">
         {/* Header */}
         <div className="flex items-center justify-between border-b border-zinc-800 px-5 py-4">
           <div>
@@ -952,6 +954,28 @@ export const DiagnosticsModal: React.FC<DiagnosticsModalProps> = ({
                   onClick={onUnloadVram}
                 >
                   Unload
+                </Button>
+              </div>
+
+              <div className="flex items-center justify-between rounded-xl border border-zinc-800 p-4">
+                <div>
+                  <div className="font-medium text-white">
+                    First-Run Onboarding
+                  </div>
+                  <div className="text-xs text-zinc-400">
+                    Clear local setup and reopen the setup screen.
+                  </div>
+                </div>
+                <Button
+                  type="button"
+                  variant="outline"
+                  className="px-4 text-white"
+                  onClick={() => {
+                    onResetSetup?.();
+                    onOpenChange(false);
+                  }}
+                >
+                  Re-run Setup
                 </Button>
               </div>
 
